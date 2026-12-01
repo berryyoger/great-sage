@@ -1,30 +1,57 @@
-import { readFile, mkdir, writeFile, copyFile } from 'node:fs/promises';
+import { readFile, readdir, mkdir, writeFile, copyFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 process.chdir(fileURLToPath(new URL('.', import.meta.url)));
-const entries = [
-  ['/', 'index.html', 'text/html; charset=utf-8'],
-  ['/style.css', 'style.css', 'text/css; charset=utf-8'],
-  ...['app', 'orb', 'voice'].map(name => ['/' + name + '.js', name + '.js', 'text/javascript; charset=utf-8']),
-];
-const assets = {};
-for (const [route, file, mediaType] of entries) assets[route] = [mediaType, await readFile(file, 'utf8')];
-const api = await readFile('api.js', 'utf8');
-const router = `
-export default {
-  async fetch(request, env) {
-    const path = new URL(request.url).pathname;
-    if (path.startsWith('/api/')) return handleApi(request, env);
-    const resource = Object.hasOwn(assets, path) && assets[path];
-    if (!resource) return new Response('Not found', { status: 404 });
-    if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405, headers: {Allow:'GET, HEAD'} });
-    return new Response(request.method === 'HEAD' ? null : resource[1], { headers: {
-      'Content-Type': resource[0], 'Cache-Control': 'no-cache', 'X-Content-Type-Options':'nosniff',
-      'Referrer-Policy':'same-origin'
-    }});
+
+const resources = {};
+const scripts = ['app', 'orb', 'voice', 'presets', 'stage', 'playback'];
+for (const [file, type] of [
+  ['index.html', 'text/html; charset=utf-8'], ['style.css', 'text/css; charset=utf-8'],
+  ...scripts.map(name => [name + '.js', 'text/javascript; charset=utf-8']),
+]) {
+  resources[file === 'index.html' ? '/' : '/' + file] = {type, text:await readFile(file,'utf8')};
+}
+const media = {mp3:'audio/mpeg', webp:'image/webp'};
+for (const file of await readdir('assets')) {
+  const type = media[file.split('.').pop()];
+  if (!type) throw new Error('Unsupported asset: ' + file);
+  const bytes = await readFile('assets/' + file);
+  resources['/assets/' + file] = {type, data:bytes.toString('base64'), size:bytes.byteLength};
+}
+
+function serveResource(request, path) {
+  const asset = Object.hasOwn(resources, path) && resources[path];
+  if (!asset) return new Response('Not found', {status:404});
+  if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, {status:405, headers:{Allow:'GET, HEAD'}});
+  const headers = new Headers({'Content-Type':asset.type,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin'});
+  if (asset.text !== undefined) return new Response(request.method === 'HEAD' ? null : asset.text, {headers});
+  const size = asset.size;
+  let from = 0, to = size - 1, status = 200;
+  const range = request.headers.get('Range');
+  headers.set('Accept-Ranges','bytes');
+  if (range && request.method === 'GET') {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (match && (match[1] || match[2])) {
+      from = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+      to = match[1] && match[2] ? Math.min(to, Number(match[2])) : to;
+      if (from > to || from >= size) return new Response(null, {status:416, headers:{'Content-Range':'bytes */' + size}});
+      headers.set('Content-Range', 'bytes ' + from + '-' + to + '/' + size);
+      status = 206;
+    }
   }
-};
-`;
-await mkdir('dist/server', { recursive: true });
-await mkdir('dist/.openai', { recursive: true });
-await writeFile('dist/server/index.js', api + '\nconst assets = ' + JSON.stringify(assets) + ';\n' + router);
+  headers.set('Content-Length', String(to - from + 1));
+  if (request.method === 'HEAD') return new Response(null, {headers});
+  const binary = atob(asset.data);
+  const bytes = new Uint8Array(to - from + 1);
+  for (let i=0; i<bytes.length; i++) bytes[i] = binary.charCodeAt(i + from);
+  return new Response(bytes, {headers,status});
+}
+
+const api = await readFile('api.js', 'utf8');
+const handler = `export default {fetch(request, env) {
+  const path = new URL(request.url).pathname;
+  return path.startsWith('/api/') ? handleApi(request, env) : serveResource(request, path);
+}};`;
+await mkdir('dist/server', {recursive:true});
+await mkdir('dist/.openai', {recursive:true});
+await writeFile('dist/server/index.js', [api, 'const resources = ' + JSON.stringify(resources) + ';', serveResource.toString(), handler].join('\n'));
 await copyFile('.openai/hosting.json','dist/.openai/hosting.json');

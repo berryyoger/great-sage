@@ -1,0 +1,298 @@
+const ROOM_DECAY = 0.42;
+const ROOM_PREDELAY = 0.019;
+const ROOM_TAIL = ROOM_PREDELAY + ROOM_DECAY + 0.06;
+const WET_GAIN = 10 ** (-15 / 20);
+
+function pauseAfter(cue, index) {
+  return index === 0 && /^\s*(解|答|かい)[。．.！!?？\s]*$/u.test(cue.ja) ? 0.60 : 0.20;
+}
+
+function mutedTiming(cues, timings, duration) {
+  let next = 0.065;
+  const starts = cues.map((cue, i) => {
+    const start = timings?.[i] ?? next;
+    const letters = [...(cue.ja || cue.ko)].filter(char => /[\p{L}\p{N}]/u.test(char)).length;
+    const short = i === 0 && pauseAfter(cue, i) === 0.60;
+    const speech = short ? 0.28 : Math.max(0.7, letters / 6.4);
+    next = start + speech + (i + 1 < cues.length ? pauseAfter(cue, i) : ROOM_TAIL);
+    return start;
+  });
+  return { starts, duration: duration > starts.at(-1) ? duration : next };
+}
+
+// Measure the onset in each synthesized clip so the caption follows the voice,
+// including clips with encoder padding or silence from the speech model.
+function speechSpan(buffer) {
+  const samples = buffer.getChannelData(0);
+  const width = Math.max(1, Math.round(buffer.sampleRate * 0.008));
+  let first = -1;
+  let last = 0;
+  for (let i = 0; i < samples.length; i += width) {
+    let energy = 0;
+    const end = Math.min(i + width, samples.length);
+    for (let k = i; k < end; k++) energy += samples[k] * samples[k];
+    if (energy / (end - i) < 0.0018 ** 2) continue;
+    if (first < 0) first = i;
+    last = end;
+  }
+  if (first < 0) throw new Error('음성에서 발화 구간을 찾을 수 없습니다.');
+  return { start: first / buffer.sampleRate, end: last / buffer.sampleRate };
+}
+
+function makeRoom(context) {
+  const rate = context.sampleRate;
+  const impulse = context.createBuffer(2, Math.ceil(rate * ROOM_TAIL), rate);
+  const delay = Math.round(rate * ROOM_PREDELAY);
+  for (let ch = 0; ch < 2; ch++) {
+    const channel = impulse.getChannelData(ch);
+    let random = 5399 + ch * 1321;
+    let smooth = 0;
+    let energy = 0;
+    for (let i = delay; i < channel.length; i++) {
+      random = (Math.imul(random, 1664525) + 1013904223) >>> 0;
+      smooth += 0.44 * (random / 2147483648 - 1 - smooth);
+      const t = (i - delay) / rate;
+      channel[i] = smooth * Math.min(1, t / 0.015) * 10 ** (-3 * t / ROOM_DECAY);
+    }
+    channel[delay] += 1.6;
+    for (const v of channel) energy += v * v;
+    const scale = 1 / Math.sqrt(energy);
+    for (let i = delay; i < channel.length; i++) channel[i] *= scale;
+  }
+  return impulse;
+}
+
+async function readAudio(context, url, options) {
+  const response = await fetch(url, options);
+  if (!response.ok) {
+    const problem = await response.json().catch(() => null);
+    throw new Error(problem?.error || '응답 음성을 불러오지 못했습니다.');
+  }
+  return context.decodeAudioData(await response.arrayBuffer());
+}
+
+export function createPlayer({ onCue, onEnd, onBlocked, onError }) {
+  let context;
+  let impulse;
+  let active;
+
+  function release(turn) {
+    turn.controller.abort();
+    turn.signal?.removeEventListener('abort', turn.cancel);
+    clearTimeout(turn.endTimer);
+    cancelAnimationFrame(turn.frame);
+    for (const source of turn.sources) {
+      source.onended = null;
+      try { source.stop(); } catch { /* It may already have finished. */ }
+      source.disconnect();
+    }
+    for (const node of turn.effects) node.disconnect();
+  }
+
+  function stop() {
+    if (!active) return;
+    const turn = active;
+    active = null;
+    release(turn);
+  }
+
+  function fail(turn, error) {
+    if (active !== turn) return;
+    stop();
+    onError(error?.message || '응답 음성을 재생하지 못했습니다.');
+  }
+
+  function finish(turn) {
+    if (active !== turn) return;
+    onCue(turn.plan.starts.length - 1, 1);
+    if (active !== turn) return;
+    stop();
+    onEnd();
+  }
+
+  function tick(turn) {
+    if (active !== turn || turn.blocked) return;
+    const clock = turn.muted ? performance.now() / 1000 : context.currentTime;
+    const elapsed = Math.max(0, clock - turn.startTime);
+    const { starts, duration } = turn.plan;
+    while (turn.cue + 1 < starts.length && starts[turn.cue + 1] <= elapsed) turn.cue++;
+    onCue(turn.cue, Math.min(1, elapsed / duration));
+    if (active === turn) turn.frame = requestAnimationFrame(() => tick(turn));
+  }
+
+  function markBlocked(turn) {
+    if (active !== turn || turn.blocked) return;
+    turn.blocked = true;
+    cancelAnimationFrame(turn.frame);
+    onBlocked();
+  }
+
+  function audioContext() {
+    if (context && context.state !== 'closed') return context;
+    const Constructor = globalThis.AudioContext || globalThis.webkitAudioContext;
+    if (!Constructor) throw new Error('이 브라우저는 응답 음성 재생을 지원하지 않습니다. 무음으로 이용할 수 있습니다.');
+    context = new Constructor();
+    impulse = null;
+    context.addEventListener('statechange', () => {
+      const turn = active;
+      if (!turn?.plan || turn.muted) return;
+      if (context.state === 'running') startSound(turn);
+      else if (turn.started) markBlocked(turn);
+    });
+    return context;
+  }
+
+  // Invoke synchronously from a click or submit. A blocked resume() can stay
+  // pending indefinitely, so callers receive a bounded result and can retry.
+  async function unlock() {
+    let timer;
+    try {
+      const ctx = audioContext();
+      if (ctx.state === 'running') return true;
+      await Promise.race([
+        ctx.resume(),
+        new Promise(resolve => { timer = setTimeout(resolve, 200); }),
+      ]);
+      return ctx.state === 'running';
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function livePlan(turn, ctx, cues) {
+    const buffers = await Promise.all(cues.map(cue => readAudio(ctx, '/api/speak', {
+      method: 'POST', signal: turn.controller.signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ spoken: cue.ja, language: 'ja' }),
+    })));
+    const starts = [];
+    let onset = 0.065;
+    const clips = buffers.map((buffer, i) => {
+      const span = speechSpan(buffer);
+      const offset = Math.max(0, span.start - 0.022);
+      const end = Math.min(buffer.duration, span.end + 0.035);
+      starts.push(onset);
+      const time = onset - (span.start - offset);
+      onset += span.end - span.start;
+      if (i + 1 < buffers.length) onset += pauseAfter(cues[i], i);
+      return { buffer, time, offset, length: end - offset };
+    });
+    return { starts, duration: onset + ROOM_TAIL, clips, reverb: true };
+  }
+
+  function startSound(turn) {
+    if (active !== turn || !turn.plan || context.state !== 'running') return;
+    if (turn.started) {
+      if (turn.blocked) {
+        turn.blocked = false;
+        tick(turn);
+      }
+      return;
+    }
+    turn.started = true;
+    turn.blocked = false;
+    try {
+      const input = context.createGain();
+      const output = context.createGain();
+      turn.effects.push(input, output);
+      turn.output = output;
+      input.connect(output);
+      output.connect(context.destination);
+      if (turn.plan.reverb) {
+        const room = context.createConvolver();
+        const wet = context.createGain();
+        turn.effects.push(room, wet);
+        room.normalize = false;
+        room.buffer = impulse ??= makeRoom(context);
+        wet.gain.value = WET_GAIN;
+        input.connect(room).connect(wet).connect(output);
+      }
+      turn.startTime = context.currentTime + 0.025;
+      for (const clip of turn.plan.clips) {
+        const source = context.createBufferSource();
+        turn.sources.push(source);
+        source.buffer = clip.buffer;
+        source.connect(input);
+        source.start(turn.startTime + clip.time, clip.offset, clip.length);
+      }
+      // Audio time also advances in a background tab, where animation frames stop.
+      const end = context.createBufferSource();
+      turn.sources.push(end);
+      end.buffer = context.createBuffer(1, 1, context.sampleRate);
+      end.connect(context.destination);
+      end.onended = () => finish(turn);
+      end.start(turn.startTime + turn.plan.duration);
+      tick(turn);
+    } catch (error) {
+      fail(turn, error);
+    }
+  }
+
+  async function resume() {
+    const turn = active;
+    if (!turn || turn.muted) return false;
+    const allowed = await unlock();
+    if (active !== turn) return false;
+    if (allowed) startSound(turn);
+    else if (turn.plan) markBlocked(turn);
+    return allowed;
+  }
+
+  async function play({ cues, audioUrl, timings, duration, muted = false, signal }) {
+    stop();
+    if (signal?.aborted) return;
+    const turn = {
+      controller: new AbortController(), signal, muted, sources: [], effects: [], cue: -1,
+      cancel: () => { if (active === turn) stop(); },
+    };
+    active = turn;
+    signal?.addEventListener('abort', turn.cancel, { once: true });
+    try {
+      if (!Array.isArray(cues) || !cues.length) throw new Error('표시할 응답이 없습니다.');
+      if (timings && (timings.length !== cues.length || timings.some((t, i) =>
+        !Number.isFinite(t) || t < 0 || (i > 0 && t < timings[i - 1])))) {
+        throw new Error('예시 응답의 자막 시간을 읽지 못했습니다.');
+      }
+      if (muted) {
+        turn.plan = mutedTiming(cues, timings, duration);
+        turn.startTime = performance.now() / 1000;
+        turn.endTimer = setTimeout(() => finish(turn), turn.plan.duration * 1000);
+        tick(turn);
+        return;
+      }
+      const ctx = audioContext();
+      const ready = unlock();
+      let plan;
+      if (audioUrl) {
+        const buffer = await readAudio(ctx, audioUrl, { signal: turn.controller.signal });
+        const starts = timings || mutedTiming(cues).starts;
+        if (starts.at(-1) >= buffer.duration) throw new Error('예시 음성과 자막 길이가 맞지 않습니다.');
+        plan = { starts, duration: buffer.duration, clips: [{ buffer, time: 0, offset: 0, length: buffer.duration }] };
+      } else {
+        plan = await livePlan(turn, ctx, cues);
+      }
+      if (active !== turn) return;
+      turn.plan = plan;
+      await ready;
+      if (active !== turn) return;
+      if (ctx.state === 'running') startSound(turn);
+      else markBlocked(turn);
+    } catch (error) {
+      fail(turn, error);
+    }
+  }
+
+  function setMuted(muted) {
+    const turn = active;
+    if (!turn) return false;
+    if (turn.muted) return Boolean(muted);
+    if (!turn.output || turn.blocked) return false;
+    const gain = turn.output.gain;
+    gain.setTargetAtTime(muted ? 0 : 1, context.currentTime, 0.008);
+    return true;
+  }
+
+  return { play, resume, unlock, stop, setMuted };
+}
