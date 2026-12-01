@@ -167,9 +167,9 @@ export function mountOrb(svg) {
     const radius = calculating ? 84 : preparing ? 80 : received ? 106 : 93;
     value(part.membrane, 'd', membrane(radius, gain, t));
     value(part.membrane, 'stroke-width', 1.15 + gain * 2.8);
-    value(part.membrane, 'opacity', received || state === 'waiting' ? .67 + .33 * gain : .53);
+    value(part.membrane, 'opacity', received || state === 'waiting' ? .67 + .33 * gain : .37);
     value(part.orbit, 'r', calculating ? 90 - 7 * gathering : preparing ? 88 : 99);
-    value(part.orbit, 'opacity', preparing ? .88 : .65);
+    value(part.orbit, 'opacity', preparing ? .88 : .57);
 
     // The two rim segments physically return to paired opposite arcs before speech.
     const settle = preparing && !still ? Math.exp(-t * 3.4) : 0;
