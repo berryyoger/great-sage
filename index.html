@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101112">
+  <title>대현자 · 음성 어시스턴트</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body data-state="off">
+  <header class="masthead">
+    <div class="header-inner">
+      <div class="brand" aria-label="대현자, Great Sage">
+        <span class="brand-symbol" aria-hidden="true"><i></i></span>
+        <div class="brand-type"><strong>대현자</strong><span lang="en">GREAT SAGE</span></div>
+      </div>
+      <nav aria-label="도구">
+        <button id="historyButton" type="button" class="nav-button" aria-haspopup="dialog"><span class="icon clock" aria-hidden="true"></span>대화 기록</button>
+        <button id="settingsButton" type="button" class="nav-button" aria-haspopup="dialog"><span class="icon sliders" aria-hidden="true"></span>설정</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="chamber" aria-labelledby="heroTitle">
+      <div class="chamber-heading"><h2>음성 연결</h2><span class="state"><i aria-hidden="true"></i><span id="status" role="status">대기 중</span></span></div>
+      <div class="orb-wrap" aria-hidden="true"><canvas id="orb"></canvas></div>
+      <div class="invocation">
+        <h1 id="heroTitle">‘대현자’라고 불러주세요</h1>
+        <p id="heroHint">처음 한 번 마이크 사용을 허용하면 목소리로 대화를 시작할 수 있습니다.</p>
+        <button id="micEnable" type="button" class="mic-button"><span class="icon mic" aria-hidden="true"></span><span>마이크 사용 허용</span></button>
+      </div>
+    </section>
+
+    <section class="console" aria-label="질문과 답변">
+      <div class="console-heading"><span class="console-star" aria-hidden="true">✦</span><h2>대화</h2><span class="heading-rule" aria-hidden="true"></span></div>
+      <div class="conversation">
+        <div class="prompt">
+          <h3 class="overline">나의 질문</h3>
+          <p id="question">아직 질문이 없습니다.</p>
+        </div>
+        <div class="response">
+          <div class="response-caption"><span id="answerMark" aria-hidden="true">解</span><h3 class="overline">대현자의 응답</h3></div>
+          <div class="result" aria-live="polite" aria-atomic="true">
+            <h4 id="headline">질문을 기다리고 있습니다.</h4>
+            <p id="answer">궁금한 것을 물으면 이곳에 답변을 표시합니다.</p>
+            <ul id="details"></ul>
+          </div>
+          <button id="stopSpeech" type="button" class="text-button" hidden>음성 응답 멈추기</button>
+        </div>
+      </div>
+      <div class="composer">
+        <form id="form">
+          <label class="overline" for="input">텍스트로 질문하기</label>
+          <div class="input-wrap"><input id="input" type="text" placeholder="질문을 입력하세요" autocomplete="off" maxlength="2000" enterkeyhint="send"><button id="send" type="submit" aria-label="질문 보내기" title="질문 보내기"><span class="send-arrow" aria-hidden="true"></span></button></div>
+        </form>
+        <p id="feedback" role="status"></p><p class="connection-note" id="connectionNote" hidden>API 연결 전 음성 시험은 “대현자, 지금 몇 시야?”라고 말해 보세요.</p>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="historyDialog" class="drawer" aria-labelledby="historyTitle">
+    <div class="dialog-inner">
+      <div class="dialog-heading"><h2 id="historyTitle">대화 기록</h2><form method="dialog"><button class="close-button" type="submit" aria-label="닫기"></button></form></div>
+      <div id="historyList" class="history-list"></div>
+      <div class="dialog-foot"><button id="clearHistory" type="button" class="utility-button">기록 지우기</button></div>
+    </div>
+  </dialog>
+  <dialog id="settingsDialog" class="settings" aria-labelledby="settingsTitle">
+    <div class="dialog-inner">
+      <div class="dialog-heading"><h2 id="settingsTitle">설정</h2><form method="dialog"><button class="close-button" type="submit" aria-label="닫기"></button></form></div>
+      <label class="setting-row" for="mute"><span>음성 응답 끄기</span><input id="mute" type="checkbox"></label>
+      <p class="setting-note">답변은 AI 합성 음성으로 재생합니다. 호출 대기 중 브라우저의 음성 인식 서비스가 마이크 소리를 처리할 수 있습니다. 탭을 숨기면 청취를 멈춥니다.</p>
+      <p class="api-status"><span>AI 연결 상태</span><span id="apiStatus">확인 중</span></p>
+    </div>
+  </dialog>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
