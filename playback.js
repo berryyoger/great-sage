@@ -104,7 +104,7 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError }) {
 
   function finish(turn) {
     if (active !== turn) return;
-    onCue(turn.plan.starts.length - 1, 1);
+    onCue(turn.plan.starts.length - 1, 1, 1);
     if (active !== turn) return;
     stop();
     onEnd();
@@ -116,7 +116,10 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError }) {
     const elapsed = Math.max(0, clock - turn.startTime);
     const { starts, duration } = turn.plan;
     while (turn.cue + 1 < starts.length && starts[turn.cue + 1] <= elapsed) turn.cue++;
-    onCue(turn.cue, Math.min(1, elapsed / duration));
+    const start = starts[turn.cue] ?? 0;
+    const end = starts[turn.cue + 1] ?? duration;
+    const withinCue = turn.cue < 0 ? 0 : Math.min(1, (elapsed - start) / Math.max(0.001, end - start));
+    onCue(turn.cue, Math.min(1, elapsed / duration), withinCue);
     if (active === turn) turn.frame = requestAnimationFrame(() => tick(turn));
   }
 

@@ -110,7 +110,7 @@ function closeInput(focusPrism = true) {
   input.value = '';
   if (focusPrism) sage.focus({ preventScroll: true });
 }
-function paintCue(index, progress) {
+function paintCue(index, progress, withinCue) {
   if (!turn?.report) return;
   if (phase === 'preparing' && (index >= 0 || progress > 0)) setPhase('speaking');
   if (index !== lastCue) {
@@ -120,7 +120,10 @@ function paintCue(index, progress) {
     document.body.dataset.cue = intro ? 'intro' : 'body';
     text('subtitle', cue?.ko || '');
   }
-  stage.show(turn.report.scene, progress);
+  // Cue zero is the answer marker. Diagram nodes refer to the spoken body cues.
+  const bodyCues = Math.max(1, turn.report.cues.length - 1);
+  const bodyProgress = Math.max(0, (index - 1 + withinCue) / bodyCues);
+  stage.show(turn.report.scene, progress, bodyProgress);
 }
 
 const player = createPlayer({

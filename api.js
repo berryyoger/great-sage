@@ -22,15 +22,49 @@ const REPORT_FORMAT = {
             additionalProperties: false,
           },
         },
-        scene: {
-          type: 'object',
-          properties: {
-            type: { type: 'string', enum: ['focus', 'sequence', 'compare'] },
-            labels: { type: 'array', minItems: 1, maxItems: 4, items: { type: 'string' } },
+        scene: { anyOf: [
+          {
+            type: 'object',
+            properties: {
+              type: { type: 'string', enum: ['focus', 'sequence', 'compare'] },
+              labels: { type: 'array', minItems: 1, maxItems: 4, items: { type: 'string' } },
+            },
+            required: ['type', 'labels'],
+            additionalProperties: false,
           },
-          required: ['type', 'labels'],
-          additionalProperties: false,
-        },
+          {
+            type: 'object',
+            properties: {
+              type: { type: 'string', enum: ['diagram'] },
+              nodes: {
+                type: 'array', minItems: 2, maxItems: 4,
+                items: {
+                  type: 'object',
+                  properties: {
+                    label: { type: 'string' },
+                    shape: { type: 'string', enum: ['circle', 'rect', 'diamond'] },
+                    cue: { type: 'integer', enum: [0, 1, 2, 3, 4] },
+                  },
+                  required: ['label', 'shape', 'cue'], additionalProperties: false,
+                },
+              },
+              edges: {
+                type: 'array', minItems: 1, maxItems: 4,
+                items: {
+                  type: 'object',
+                  properties: {
+                    from: { type: 'integer', enum: [0, 1, 2, 3] },
+                    to: { type: 'integer', enum: [0, 1, 2, 3] },
+                    directed: { type: 'boolean' },
+                    label: { type: ['string', 'null'] },
+                  },
+                  required: ['from', 'to', 'directed', 'label'], additionalProperties: false,
+                },
+              },
+            },
+            required: ['type', 'nodes', 'edges'], additionalProperties: false,
+          },
+        ] },
       },
       required: ['headline', 'details', 'kind', 'cues', 'scene'],
       additionalProperties: false,
@@ -44,7 +78,9 @@ const SAGE_INSTRUCTIONS = [
   '일본어는 자연스러운 표준어 존댓말로, 불필요한 인사 없이 차분하게 판정하거나 설명합니다. 완결된 짧은 문장을 우선하고 필요하면 의미가 나뉘는 절에서 끊으세요. 보통 1~3구절, 최대 5구절입니다. 자막 전체는 보통 300자 이내입니다.',
   '첫 「解。」 또는 「問。」은 서버가 붙입니다. cues에 이 표지나 독음을 포함하지 마세요.',
   'headline은 한국어로 쓴 짧고 구체적인 결론입니다. details는 한국어 보충 설명이며 유용한 근거나 예시만 최대 3개입니다. 불필요하면 빈 배열입니다.',
-  'scene은 설명에 어울리는 도형 종류와 화면에 들어갈 짧은 한국어 명사만 담습니다. 단일 개념은 focus와 레이블 1개, 인과나 단계는 sequence와 순서대로 레이블 2~4개, 두 대상의 차이는 compare와 레이블 2개입니다.',
+  'scene은 이번 질문과 대사에서 핵심 내용을 구체적으로 골라 새로 구성하세요. 한 개념/확인 질문은 focus와 한국어 labels 1개, 단순한 순서는 sequence와 labels 2~4개, 나란히 대조할 두 대상은 compare와 labels 2개가 적합합니다.',
+  '원인·결과, 구성 요소 사이 작용, 조건 분기 또는 순환을 보여 줄 때는 diagram으로 답변에 실제로 나온 개념 2~4개와 관계 1~4개를 만드세요. 개념은 nodes에 처음 언급되는 순서대로 씁니다. label은 한국어 12자 이내, shape는 대상·상태 circle, 과정·작용 rect, 조건·판단 diamond입니다. cue는 이 개념을 말하는 본문 cues의 0부터 시작하는 인덱스입니다.',
+  'edges의 from과 to는 nodes의 0부터 시작하는 서로 다른 인덱스입니다. 원인→결과나 흐름이면 directed는 true, 대칭적인 관계면 false입니다. 작용을 명확히 하는 짧은 한국어 동사나 명사를 label에 쓰세요(예: 식힘, 되돌림). 의미가 이미 명확하면 null입니다. 같은 연결을 중복 작성하지 마세요. 부정확한 관계를 상상하지 마세요.',
   '모든 필드는 평문입니다. 프로그램 코드, 마크업, 도형 좌표, URL, 연기 지시, 마크다운 꾸밈을 작성하지 마세요.',
   '정보가 부족해도 유용한 범위에서 먼저 답하세요. 의미 있는 답을 위해 반드시 추가 정보가 필요하면 kind를 clarify로 정하고 구체적인 질문 하나를 하세요. 그 밖에는 answer입니다.',
   '실시간 검색, 외부 파일이나 기기 접근, 센서 측정, 실제 작업 실행 기능은 없습니다. 그런 행동을 수행하거나 감지했다고 말하지 마세요. 검증하지 못한 수치나 확률을 꾸미지 마세요.',
@@ -127,16 +163,40 @@ async function callOpenAI(path, payload, env, signal) {
   throw new ApiError(502, 'AI 서비스에서 요청을 처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요.');
 }
 
+function formatScene(scene, headline, cueCount) {
+  const simpleTypes = ['focus', 'compare', 'sequence'];
+  if (simpleTypes.includes(scene?.type) && Array.isArray(scene.labels) &&
+      scene.labels.length > 0 && scene.labels.length <= 4 &&
+      scene.labels.every(label => typeof label === 'string' && label.trim() && label.length <= 120)) {
+    return { type: scene.type, labels: scene.labels.map(label => label.trim()) };
+  }
+  const fallback = { type: 'focus', labels: [headline.trim().slice(0, 80)] };
+  if (scene?.type !== 'diagram') return fallback;
+  const { nodes, edges } = scene;
+  if (!Array.isArray(nodes) || nodes.length < 2 || nodes.length > 4 ||
+      !Array.isArray(edges) || !edges.length || edges.length > 4) return fallback;
+  const shortLabel = (value, limit) => typeof value === 'string' && value.trim().length > 0 && value.length <= limit;
+  const validNode = node => shortLabel(node?.label, 18) && ['circle', 'rect', 'diamond'].includes(node.shape) &&
+    Number.isInteger(node.cue) && node.cue >= 0 && node.cue < cueCount;
+  const validIndex = index => Number.isInteger(index) && index >= 0 && index < nodes.length;
+  const validEdge = edge => validIndex(edge?.from) && validIndex(edge.to) && edge.from !== edge.to &&
+    typeof edge.directed === 'boolean' && (edge.label === null || shortLabel(edge.label, 12));
+  if (!nodes.every(validNode) || !edges.every(validEdge)) return fallback;
+  return {
+    type: 'diagram',
+    labels: nodes.map(node => node.label.trim()),
+    cueCount,
+    nodes: nodes.map(({ label, shape, cue }) => ({ label: label.trim(), shape, cue })),
+    edges: edges.map(({ from, to, directed, label }) => ({ from, to, directed, label: label?.trim() ?? null })),
+  };
+}
+
 function formatReport(report) {
   const textWithin = (text, limit) => typeof text === 'string' && text.trim() && text.length <= limit;
-  const scene = report?.scene;
   if (!Object.hasOwn(OPENING_CUES, report?.kind) || !textWithin(report.headline, 300) ||
       !Array.isArray(report.details) || !report.details.every(line => typeof line === 'string') ||
       !Array.isArray(report.cues) || !report.cues.length || report.cues.length > 5 ||
-      !report.cues.every(cue => textWithin(cue?.ja, 1800) && textWithin(cue?.ko, 1800)) ||
-      !['focus', 'sequence', 'compare'].includes(scene?.type) ||
-      !Array.isArray(scene.labels) || !scene.labels.length || scene.labels.length > 4 ||
-      !scene.labels.every(label => textWithin(label, 120))) {
+      !report.cues.every(cue => textWithin(cue?.ja, 1800) && textWithin(cue?.ko, 1800))) {
     throw new ApiError(502, 'AI 응답을 읽지 못했습니다. 다시 시도해 주세요.');
   }
   const cues = report.cues.map(({ ja, ko }) => ({ ja: ja.trim(), ko: ko.trim() }));
@@ -148,7 +208,7 @@ function formatReport(report) {
     spoken,
     details: report.details.map(line => line.trim()).filter(Boolean).slice(0, 3),
     cues: [OPENING_CUES[report.kind], ...cues],
-    scene: { type: scene.type, labels: scene.labels.map(label => label.trim()) },
+    scene: formatScene(report.scene, report.headline, cues.length),
   };
 }
 
@@ -170,7 +230,7 @@ async function ask(body, env, signal) {
     model: env.OPENAI_MODEL || 'gpt-4.1-mini',
     messages,
     response_format: REPORT_FORMAT,
-    max_completion_tokens: 1200,
+    max_completion_tokens: 2000,
     store: false,
   }, env, signal);
   const completion = (await response.json()).choices?.[0];

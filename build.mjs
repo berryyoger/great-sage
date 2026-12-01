@@ -3,19 +3,21 @@ import { fileURLToPath } from 'node:url';
 process.chdir(fileURLToPath(new URL('.', import.meta.url)));
 
 const resources = {};
-const scripts = ['app', 'orb', 'voice', 'presets', 'stage', 'playback'];
+const scripts = ['app', 'orb', 'voice', 'presets', 'stage', 'scenes', 'celestial', 'diagram', 'playback'];
 for (const [file, type] of [
   ['index.html', 'text/html; charset=utf-8'], ['style.css', 'text/css; charset=utf-8'],
   ...scripts.map(name => [name + '.js', 'text/javascript; charset=utf-8']),
 ]) {
   resources[file === 'index.html' ? '/' : '/' + file] = {type, text:await readFile(file,'utf8')};
 }
-const media = {mp3:'audio/mpeg', webp:'image/webp'};
+const media = {mp3:'audio/mpeg', svg:'image/svg+xml', zip:'application/zip'};
 for (const file of await readdir('assets')) {
   const type = media[file.split('.').pop()];
   if (!type) throw new Error('Unsupported asset: ' + file);
   const bytes = await readFile('assets/' + file);
-  resources['/assets/' + file] = {type, data:bytes.toString('base64'), size:bytes.byteLength};
+  resources['/assets/' + file] = type === 'image/svg+xml'
+    ? { type, text:bytes.toString('utf8') }
+    : { type, data:bytes.toString('base64'), size:bytes.byteLength };
 }
 
 function serveResource(request, path) {
@@ -23,6 +25,7 @@ function serveResource(request, path) {
   if (!asset) return new Response('Not found', {status:404});
   if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, {status:405, headers:{Allow:'GET, HEAD'}});
   const headers = new Headers({'Content-Type':asset.type,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin'});
+  if (asset.type === 'application/zip') headers.set('Content-Disposition', 'attachment; filename="sage-vector-sources.zip"');
   if (asset.text !== undefined) return new Response(request.method === 'HEAD' ? null : asset.text, {headers});
   const size = asset.size;
   let from = 0, to = size - 1, status = 200;

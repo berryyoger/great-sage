@@ -39,7 +39,7 @@ main {
   transform:translateX(-50%);
   border-bottom:1px solid #c4c6cd;
 }
-canvas {display:block;width:100%;height:100%}
+#orb,#stage {display:block;width:100%;height:100%;overflow:visible;pointer-events:none}
 body[data-view=answer] #sage {
   display:grid;
   grid-template-rows:minmax(0,1fr) auto;
