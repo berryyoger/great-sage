@@ -1,0 +1,19 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "대현자 로컬 서버",
+      "type": "node",
+      "request": "launch",
+      "program": "${workspaceFolder}/serve.mjs",
+      "cwd": "${workspaceFolder}",
+      "console": "internalConsole",
+      "skipFiles": ["<node_internals>/**"],
+      "serverReadyAction": {
+        "action": "openExternally",
+        "pattern": "대현자 실행 주소 (http://\\S+)",
+        "uriFormat": "%s"
+      }
+    }
+  ]
+}

@@ -1,0 +1,224 @@
+{
+  "language": "ja-JP",
+  "notes_ko": "원작 시각은 Apple 공식 일본어 미리보기의 시작 기준이다. 속도는 모라 수를 해당 구절의 시간으로 나누었다. 성우 음성과 배경음·잔향이 겹치므로, 아래 시작/끝값은 화면·음성 대조와 보컬 분리를 이용한 추정이다.",
+  "S1E11": {
+    "source": "https://video-ssl.itunes.apple.com/itunes-assets/Video123/v4/cd/e8/13/cde813d6-895b-0512-1e5e-a0545ffebf07/mzvf_3626922824397729097.640x478.h264lc.U.p.m4v",
+    "segments": [
+      {
+        "text_ja": "視覚を閉ざし",
+        "function_ko": "준비 동작",
+        "start_s": 6.41,
+        "end_s": 7.42,
+        "mora": 7,
+        "mora_per_s_approx": 6.9,
+        "following_speech_gap_s_approx": 0.21
+      },
+      {
+        "text_ja": "右斜め後方に",
+        "function_ko": "방향 지정",
+        "start_s": 7.63,
+        "end_s": 8.67,
+        "mora": 10,
+        "mora_per_s_approx": 9.6,
+        "following_speech_gap_s_approx": 0.0
+      },
+      {
+        "text_ja": "スプーンを突き出せば",
+        "function_ko": "행동 조건",
+        "start_s": 8.67,
+        "end_s": 9.87,
+        "mora": 10,
+        "mora_per_s_approx": 8.3,
+        "following_speech_gap_s_approx": 0.18
+      },
+      {
+        "text_ja": "命は助かります",
+        "function_ko": "예상 결과",
+        "start_s": 10.05,
+        "end_s": 11.05,
+        "mora": 10,
+        "mora_per_s_approx": 10.0,
+        "following_speech_gap_s_approx": null
+      }
+    ],
+    "notes_ko": "방향 지정과 행동 조건 사이 여백은 약 0~0.03초다. 「ば」의 잔향으로 조건절 끝은 9.83~9.93초로 추정된다."
+  },
+  "S1E23": {
+    "source": "https://video-ssl.itunes.apple.com/itunes-assets/Video123/v4/1c/37/81/1c3781c4-e219-7033-00f6-663cd4f84cc6/mzvf_11190681675208754197.640x478.h264lc.U.p.m4v",
+    "matched_word": {
+      "word_ja": "統合",
+      "mora": 4,
+      "completion_report_s": [
+        11.1,
+        11.46
+      ],
+      "confirmation_question_s": [
+        19.68,
+        20.02
+      ],
+      "boundary_uncertainty_s_approx": [
+        0.03,
+        0.05
+      ],
+      "note_ko": "두 길이의 차이 0.02초는 경계 오차 범위 안에 있다."
+    },
+    "topic_value": {
+      "topic": {
+        "text_ja": "属性は",
+        "function_ko": "결과를 읽을 항목",
+        "start_s": 13.19,
+        "end_s": 13.84,
+        "mora": 5,
+        "mora_per_s_approx": 7.7
+      },
+      "value": {
+        "text_ja": "空です",
+        "function_ko": "속성값",
+        "start_s": 14.29,
+        "end_s": 14.84,
+        "mora": 4,
+        "mora_per_s_approx": 7.3
+      },
+      "direct_speech_gap_s_approx": [
+        0.44,
+        0.46
+      ],
+      "gap_after_weak_tail_s_approx": [
+        0.34,
+        0.36
+      ],
+      "rate_with_pause_mora_per_s": 5.5,
+      "rate_in_speech_windows_mora_per_s_approx": [
+        7.5,
+        7.7
+      ]
+    },
+    "following_report_gap_s_approx": [
+      0.59,
+      0.69
+    ],
+    "question_ending": {
+      "text_ja": "しますか",
+      "preceding_ma_f0_hz_approx": 243,
+      "final_ka_f0_hz_approx": 217,
+      "note_ko": "고립 추정한 방송 믹스의 유성 모음. ま와 か는 す를 사이에 둔다."
+    }
+  },
+  "eclipse_demo": {
+    "text_ja": "解。月が太陽と地球の間に入り、その光を遮るためです。",
+    "audio_file": "voice-ja-context.mp3",
+    "previous_audio_file": "voice-ja-report.mp3",
+    "notes_ko": "동일한 일본어 합성음과 텍스트. 내부 경계는 일본어 Julius 단음·삼음 모델의 추정을 평균했고, 각 절의 양 끝은 직접음을 기준으로 삼았다. 내부 경계 추정은 모델에 따라 최대 약 0.05초 차이가 난다.",
+    "from_render_start_to_direct_speech_end_s": 5.393,
+    "decoded_playback_s": 5.933,
+    "prefix_duration_s": 0.283,
+    "gap_after_prefix_s": 0.6,
+    "gap_between_body_clauses_s": 0.14,
+    "phrases": [
+      {
+        "text_ja": "月が",
+        "role_in_this_answer_ko": "주어",
+        "mora": 3,
+        "previous_duration_s": 0.4642,
+        "previous_mora_per_s_approx": 6.5,
+        "duration_s_approx": 0.403,
+        "mora_per_s_approx": 7.4
+      },
+      {
+        "text_ja": "太陽と",
+        "role_in_this_answer_ko": "두 천체 중 첫 항",
+        "mora": 5,
+        "previous_duration_s": 0.58,
+        "previous_mora_per_s_approx": 8.6,
+        "duration_s_approx": 0.55,
+        "mora_per_s_approx": 9.1
+      },
+      {
+        "text_ja": "地球の",
+        "role_in_this_answer_ko": "둘째 항과 위치 명사의 연결",
+        "mora": 4,
+        "previous_duration_s": 0.6,
+        "previous_mora_per_s_approx": 6.7,
+        "duration_s_approx": 0.41,
+        "mora_per_s_approx": 9.8
+      },
+      {
+        "text_ja": "間に",
+        "role_in_this_answer_ko": "공간 관계",
+        "mora": 4,
+        "previous_duration_s": 0.395,
+        "previous_mora_per_s_approx": 10.1,
+        "duration_s_approx": 0.59,
+        "mora_per_s_approx": 6.8
+      },
+      {
+        "text_ja": "入り",
+        "role_in_this_answer_ko": "다음 절로 이어지는 동작",
+        "mora": 3,
+        "previous_duration_s": 0.4615,
+        "previous_mora_per_s_approx": 6.5,
+        "duration_s_approx": 0.349,
+        "mora_per_s_approx": 8.6
+      },
+      {
+        "text_ja": "その",
+        "role_in_this_answer_ko": "앞의 대상을 가리킴",
+        "mora": 2,
+        "previous_duration_s": 0.2435,
+        "previous_mora_per_s_approx": 8.2,
+        "duration_s_approx": 0.277,
+        "mora_per_s_approx": 7.2
+      },
+      {
+        "text_ja": "光を",
+        "role_in_this_answer_ko": "빛을 목적어로 제시",
+        "mora": 4,
+        "previous_duration_s": 0.35,
+        "previous_mora_per_s_approx": 11.4,
+        "duration_s_approx": 0.555,
+        "mora_per_s_approx": 7.2
+      },
+      {
+        "text_ja": "遮る",
+        "role_in_this_answer_ko": "일식의 핵심 작용",
+        "mora": 4,
+        "previous_duration_s": 0.565,
+        "previous_mora_per_s_approx": 7.1,
+        "duration_s_approx": 0.635,
+        "mora_per_s_approx": 6.3
+      },
+      {
+        "text_ja": "ためです",
+        "role_in_this_answer_ko": "이유 설명을 끝맺음",
+        "mora": 4,
+        "previous_duration_s": 0.4003,
+        "previous_mora_per_s_approx": 10.0,
+        "duration_s_approx": 0.537,
+        "mora_per_s_approx": 7.4
+      }
+    ],
+    "mix": {
+      "previous": {
+        "body_wet_rms_db_relative_to_dry": -18,
+        "predelay_ms": 15,
+        "decay_setting_s": 0.276,
+        "integrated_lufs": -12.92
+      },
+      "current": {
+        "body_wet_rms_db_relative_to_dry": -15,
+        "predelay_ms": 19,
+        "decay_setting_s": 0.422,
+        "estimated_rt60_left_right_s": [
+          0.413,
+          0.418
+        ],
+        "integrated_lufs": -12.91,
+        "true_peak_dbtp": -1.48
+      },
+      "tail_level_dbfs_rms_100_to_120_ms_after_direct_speech_previous_current": [
+        -80.9,
+        -68.1
+      ]
+    }
+  }
+}

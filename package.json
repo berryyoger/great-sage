@@ -2,5 +2,11 @@
   "name": "great-sage-voice",
   "private": true,
   "type": "module",
-  "scripts": { "dev": "node serve.mjs", "build": "node build.mjs" }
+  "scripts": {
+    "dev": "node serve.mjs",
+    "build": "node build.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
 }

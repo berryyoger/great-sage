@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#08090b">
+<title>대현자 · 일식 모션 시안</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;background:#08090b;color:#eeeae1;font-family:"Noto Sans CJK KR","Malgun Gothic",sans-serif}
+body{min-height:100svh;display:grid;align-content:center;justify-items:center}
+main{width:min(100%, 178vh);position:relative}svg{width:100%;height:auto;display:block;overflow:hidden}
+button{font:inherit;font-size:14px;color:#eeeae1;background:#18191c;border:1px solid #585858;padding:.5em .95em;cursor:pointer;border-radius:2em}
+.controls{position:absolute;right:2%;bottom:2.4%;display:flex;gap:.5em}
+button:focus-visible{outline:2px solid #fc6356;outline-offset:3px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+</style>
+<main aria-label="대현자 · 일식 모션 시안">
+<svg id="scene" viewBox="0 0 1600 900" xmlns="http://www.w3.org/2000/svg" aria-labelledby="title desc" role="img">
+<title id="title">대현자 · 일식</title>
+<desc id="desc">대현자의 흰 원반과 붉은 고리가 태양으로 변한다. 달이 태양과 지구 사이를 지나며 지구의 일부에 그림자가 생긴다. 지구에서 본 태양이 달에 가려진다.</desc>
+<defs>
+  <linearGradient id="paper" x2="0.94" y2="1"><stop stop-color="#f5f0e4"/><stop offset="1" stop-color="#e1d8c7"/></linearGradient>
+  <linearGradient id="inkLit"><stop stop-color="#e1d0b4"/><stop offset=".65" stop-color="#5e5551"/><stop offset="1" stop-color="#222227"/></linearGradient>
+  <radialGradient id="air"><stop stop-color="#3c0d14" stop-opacity=".86"/><stop offset=".48" stop-color="#161015" stop-opacity=".6"/><stop offset="1" stop-color="#08090b" stop-opacity="0"/></radialGradient>
+  <radialGradient id="corona"><stop offset=".38" stop-color="#fff4d7"/><stop offset=".50" stop-color="#fff5df"/><stop offset=".535" stop-color="#f3a97d"/><stop offset=".6" stop-color="#944a37" stop-opacity=".48"/><stop offset=".75" stop-color="#81302c" stop-opacity=".13"/><stop offset="1" stop-color="#34151b" stop-opacity="0"/></radialGradient>
+  <radialGradient id="sunBody"><stop stop-color="#fff9e8"/><stop offset=".88" stop-color="#fff1ce"/><stop offset="1" stop-color="#ffd0a0"/></radialGradient>
+  <pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><path d="M0 0V7" fill="none" stroke="#3a2928" stroke-opacity=".52" stroke-width="1.7"/></pattern>
+  <pattern id="grain" width="5" height="5" patternUnits="userSpaceOnUse"><path d="M1 1h.7m2.2 2.6h.5" stroke="#69635d" stroke-opacity=".32" stroke-width=".7"/></pattern>
+  <clipPath id="earthCut"><circle r="88"/></clipPath>
+</defs>
+<g id="void">
+  <rect width="1600" height="900" fill="#08090b"/><ellipse cx="800" cy="408" rx="425" ry="325" fill="url(#air)"/>
+  <g transform="translate(800 400)">
+    <g id="rings" fill="none" stroke="#eb443f">
+      <circle r="75" stroke-width="1.4"/><circle r="81" stroke-width="3"/><circle r="90" stroke-width="1.5"/><circle r="103" stroke-width="1" opacity=".55"/>
+    </g>
+    <circle id="pulse" r="99" fill="none" stroke="#ef4c43" stroke-width="1.8"/>
+    <circle id="core" r="71" fill="#fff8eb"/>
+  </g>
+  <text id="question" x="800" y="692" fill="#f2ede5" font-size="33" text-anchor="middle">대현자, 일식은 왜 일어나?</text>
+</g>
+<g id="verdict">
+  <rect width="1600" height="900" fill="#b52e28"/>
+  <text x="800" y="624" text-anchor="middle" font-size="504" font-weight="900" font-family="'Noto Serif CJK KR','Batang',serif" fill="#f8efdf">解</text>
+</g>
+<g id="diagram">
+  <rect width="1600" height="900" fill="url(#paper)"/><rect width="1600" height="900" fill="url(#grain)" opacity=".48"/>
+  <g id="geometry" fill="none" stroke="#514a41">
+    <path d="M230 402H1390" stroke-dasharray="2 10" opacity=".7"/>
+    <path d="M360 250L1223 402 M360 554L1223 402" stroke-opacity=".45" stroke-width="1.4"/>
+    <path d="M360 250L1300 582 M360 554L1300 222" opacity=".22" stroke-dasharray="7 9"/>
+  </g>
+  <g id="shadow">
+    <path d="M930 351L1223 402 930 453Z" fill="#913f37" opacity=".32"/>
+    <path d="M930 351L1240 240 1240 564 930 453Z" fill="#b35042" opacity=".085"/>
+  </g>
+  <g transform="translate(360 402)"><g id="sun">
+    <circle r="150" fill="#eb5b3a"/><circle r="150" fill="url(#hatch)" opacity=".42"/><circle r="160" fill="none" stroke="#9d3e2c" stroke-width="1.2"/>
+    <g id="sunTicks" fill="none" stroke="#b64a31" stroke-width="1.4"></g>
+  </g></g>
+  <g id="earth" transform="translate(1300 402)">
+    <circle r="88" fill="url(#inkLit)"/>
+    <g clip-path="url(#earthCut)" fill="none" stroke="#373539" stroke-width="1.4">
+      <ellipse rx="40" ry="88"/><ellipse rx="72" ry="88"/><path d="M0 -90V90 M-89 0H89"/><ellipse rx="88" ry="32"/><ellipse rx="88" ry="62"/>
+      <path d="M-47 -78Q-13 -75 -22 -52T-17 -34L-31 -24 -37 0 -47 8 -59 -4 -74 0 -83 -26M-50 8L-26 13 -18 36 -32 48 -46 77 -55 53 -61 30Z" fill="#514943" opacity=".5"/>
+    </g>
+    <circle r="88" stroke="#373437" fill="none" stroke-width="2"/>
+    <circle id="spot" cx="-85" cy="0" r="6" fill="#9c291e" stroke="#fff2d7" stroke-width="2"/>
+  </g>
+  <g transform="translate(930 402)"><g id="moon"><circle r="51" fill="#29292d"/><circle r="56" fill="none" stroke="#5a5554" stroke-opacity=".53" stroke-width="1"/></g></g>
+  <g id="labels" text-anchor="middle" font-size="25" font-weight="600" fill="#29272b">
+    <text x="360" y="625">태양</text><text x="930" y="527">달</text><text x="1300" y="563">지구</text>
+  </g>
+  <text id="clause" x="800" y="760" font-size="34" text-anchor="middle" fill="#272327">달이 태양과 지구 사이를 지날 때,</text>
+</g>
+<g id="totality">
+  <rect width="1600" height="900" fill="#08090b"/>
+  <g transform="translate(800 392)">
+    <circle r="266" fill="url(#corona)"/>
+    <g id="rays" stroke="#ffc79d" fill="none"/>
+    <circle r="132" fill="url(#sunBody)"/>
+    <circle r="132.5" fill="none" stroke="#fff5db" stroke-width="2.5"/>
+    <circle id="occultor" r="130.8" fill="#0b0b0e"/>
+  </g>
+  <text id="endLine" x="800" y="732" text-anchor="middle" fill="#f5eede" font-size="35">지구에서는 태양이 가려져 보입니다.</text>
+</g>
+<rect id="out" width="1600" height="900" fill="#08090b"/>
+</svg>
+<div class="controls"><button id="restart" type="button">음성으로 보기</button></div>
+</main>
+<script src="vendor/gsap.min.js"></script><script src="motion.js"></script>
+</html>

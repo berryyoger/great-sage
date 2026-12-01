@@ -1,0 +1,102 @@
+{
+  "audio": "weight.mp3",
+  "question_ko": "1킬로그램과 1,000그램 중 어느 쪽이 더 무거워?",
+  "time_unit": "seconds",
+  "duration": 6.164898,
+  "direct_voice_end": 5.577,
+  "cues": [
+    {
+      "id": "intro",
+      "ja": "解。",
+      "ko": "해.",
+      "start": 0.065,
+      "end": 0.348
+    },
+    {
+      "id": "answer",
+      "ja": "どちらも同じ重さです。",
+      "ko": "둘 다 무게가 같습니다.",
+      "start": 0.948,
+      "end": 2.517
+    },
+    {
+      "id": "equivalence",
+      "ja": "千グラムは、一キログラムに相当します。",
+      "ko": "1,000그램은 1킬로그램에 해당합니다.",
+      "start": 2.757,
+      "end": 5.577
+    }
+  ],
+  "phrases": [
+    {
+      "id": "intro",
+      "ja": "解。",
+      "ko": "해.",
+      "start": 0.065,
+      "end": 0.348
+    },
+    {
+      "id": "first-1",
+      "ja": "どちらも",
+      "ko": "둘 다",
+      "start": 0.948,
+      "end": 1.459
+    },
+    {
+      "id": "first-2",
+      "ja": "同じ",
+      "ko": "같은",
+      "start": 1.459,
+      "end": 1.899
+    },
+    {
+      "id": "first-3",
+      "ja": "重さです。",
+      "ko": "무게입니다.",
+      "start": 1.899,
+      "end": 2.517
+    },
+    {
+      "id": "last-1",
+      "ja": "千グラムは、",
+      "ko": "1,000그램은",
+      "start": 2.757,
+      "end": 3.648
+    },
+    {
+      "id": "last-2",
+      "ja": "一キログラムに",
+      "ko": "1킬로그램에",
+      "start": 3.648,
+      "end": 4.638
+    },
+    {
+      "id": "last-3",
+      "ja": "相当",
+      "ko": "해당",
+      "start": 4.638,
+      "end": 5.178
+    },
+    {
+      "id": "last-4",
+      "ja": "します。",
+      "ko": "합니다.",
+      "start": 5.178,
+      "end": 5.577
+    }
+  ],
+  "audio_properties": {
+    "sample_rate_hz": 44100,
+    "channels": 2,
+    "lufs_i": -12.93,
+    "true_peak_dbtp": -2.45,
+    "reverb_body_wet_db": -15,
+    "reverb_rt60_s": [
+      0.413,
+      0.418
+    ],
+    "reverb_predelay_ms": 19.0,
+    "source": "Supertonic 3, F1 stock voice, Japanese"
+  },
+  "transcription_ja": "「かい」どちらも同じ重さです。1000グラムは1キログラムに相当します。"
+}

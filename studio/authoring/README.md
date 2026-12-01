@@ -1,0 +1,49 @@
+# 데스크톱 보조 제작 원본
+
+## 두 질문 영상
+
+완성 영상 question-to-answer.mp4의 편집용 소스는 film/에 있다. film.js에는 일식·저울 장면과 한국어 자막이 들어 있고 render-film.cjs의 meta는 두 질문과 답변의 시작 시각을 정한다. question-eclipse.wav와 question-weight.wav는 원래 편집에 사용한 한국어 질문 트랙이다. 일본어 답변은 사이트의 assets/eclipse.mp3, assets/weight.mp3를 사용한다. 원본 한국어 글꼴을 사용하려면 Noto Sans CJK KR과 Noto Serif CJK KR을 설치한다.
+
+렌더링에는 Node.js, Playwright와 Chromium, FFmpeg·FFprobe가 필요하다. 오디오를 믹싱하려면 Python의 NumPy와 SciPy가 필요하다. 데스크톱에서 film/으로 이동한 뒤 아래 명령을 실행한다. 기존 Chromium을 쓸 때는 CHROMIUM_PATH로 실행 파일을 지정할 수 있다.
+
+```sh
+npm install --no-save playwright
+npx playwright install chromium
+node render-film.cjs
+python compose.py ../../../assets/eclipse.mp3 ../../../assets/weight.mp3
+python finish-film.py
+```
+
+결과는 film/build/question-to-answer.mp4다. 1920×1080, 30fps, 20.70초 영상과 음성을 결합하고 재생 길이와 621개 영상 프레임을 점검한다. 정지 프레임만 확인하려면 node render-film.cjs --stills를 사용한다.
+
+film/assets에는 원래 영화에 사용한 태양·지구·달 이미지가 있다. 이미지를 다시 생성하려면 같은 폴더에 [Natural Earth 육지 자료](https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_110m_land.geojson)를 land.geojson으로 저장하고 Python과 NumPy·SciPy·Pillow로 make_bodies.py를 실행한다. [Natural Earth 이용 조건](https://www.naturalearthdata.com/about/terms-of-use/)
+
+## 음성 편집
+
+voice/의 WAV 다섯 개는 프로젝트에서 [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) F1 기본 음성으로 생성한 일본어 원래 테이크다. 공통 첫말은 opener.wav, 각 답변의 첫째·둘째 문장은 eclipse-first/last와 weight-first/last다. 이 WAV는 잔향·박자 편집 전 원음이므로 최종 MP3와 재생 시간이 다르다. weight-cues.json은 최종 저울 답변의 한국어 자막과 일본어 구절 시각이다. 일식 답변의 실제 타이밍과 잔향 측정은 기존 제작물 voice-ja-context-analysis.json에서 확인할 수 있다.
+
+## 장면 조사
+
+reference/장면근거.md에 TV 1기 11화와 23화의 관찰 내용과 정식 출처를 정리했다.
+
+## 일본어 구절 속도와 잔향 다시 만들기
+
+voice/에서 timing.json의 source_boundaries_s는 원음의 구문 경계, target_intervals_s는 구문별 목표 길이(초)다. render-voice.py는 warp.c와 이 값을 사용해 각 구절의 음높이와 포먼트를 유지한 채 시간을 늘이거나 줄인다. 직접음은 중앙에, 본문 대비 약 −15 dB의 잔향은 스테레오에 더한다. 프리딜레이는 19ms, 좌우에서 측정한 감쇠 시간은 약 0.41~0.42초다.
+
+Python에 numpy와 scipy를, 시스템에 C 컴파일러와 [Rubber Band의 개발 헤더·라이브러리](https://breakfastquay.com/rubberband/)를 설치한다. FFmpeg에는 rubberband, alimiter, loudnorm 필터 및 libmp3lame 인코더가 필요하다. Linux·macOS에서는 개발용 패키지의 pkg-config 경로를 설정한 뒤 voice/에서 아래와 같이 실행한다. Windows에서는 WSL에서 같은 명령을 사용하거나 네이티브로 컴파일한 warp.exe를 --warp로 지정한다.
+
+```sh
+cc -O2 warp.c -o warp $(pkg-config --cflags --libs rubberband)
+python render-voice.py eclipse
+python render-voice.py weight
+```
+
+각 장면의 build/하위 폴더에 final.mp3, mix.wav, 편집된 구절, 직접음 자막 시각이 만들어진다. 이관 검증 환경에서 두 final.mp3 모두 사이트 배포본과 SHA-256이 일치했다. Rubber Band 라이브러리는 [GPL 또는 상용 라이선스](https://breakfastquay.com/rubberband/license.html)로 배포되며, 이 묶음에는 프로젝트의 호출용 C 소스만 들어 있다.
+
+새 대사를 합성하려면 synthesize.py의 phrases를 편집한다. [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)와 numpy를 설치하고 [Supertonic 3 ONNX 배포본](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2)을 별도로 받아 압축을 푼다. voice/에서 `python synthesize.py sherpa-onnx-supertonic-3-tts-int8-2026-05-11`을 실행하면 build/new-takes에 새 WAV가 생성된다. 새로 합성한 대사를 타이밍 편집에 사용하려면 해당 구절 WAV와 timing.json의 원음 경계를 함께 갱신한다. 기존 WAV만으로 두 최종 믹스를 만드는 데 모델 다운로드는 필요하지 않다. [제작사 모델 라이선스 OpenRAIL-M](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE) · [제작사 예제 코드 MIT](https://github.com/supertone-inc/supertonic/blob/main/LICENSE) · [sherpa-onnx 라이선스](https://github.com/k2-fsa/sherpa-onnx/blob/master/LICENSE)
+
+## 초기 흑백 프리즘 광학 실험
+
+prism-study/studio.py는 Blender에서 비대칭 투명 결정의 면, 조명판, 카메라를 만들고 render.py는 굴절률 1.514, 1.523, 1.535의 세 영상을 각각 계산한다. finish.py가 RGB 채널을 합성해 투명 WebP를 만든다. 이 시안은 현재 웹의 흰 신호 표식보다 앞서 제작된 디자인이다.
+
+[Blender](https://www.blender.org/download/)와 Python의 NumPy, SciPy, Pillow를 설치한 뒤 prism-study/에서 `python render.py`를 실행한다. Blender가 PATH에 없다면 BLENDER 환경 변수에 실행 파일 경로를 설정한다. 출력은 build/sage-prism.webp다. 빠른 확인에는 PRISM_PCT(해상도 백분율)와 PRISM_SAMPLES(샘플 수)를 낮출 수 있다. 프리즘 지오메트리, 조명, 셰이더는 프로젝트에서 직접 작성했다. 외부 텍스처를 참조하지 않는다. [Blender 라이선스](https://www.blender.org/about/license/)

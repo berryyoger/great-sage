@@ -1,0 +1,133 @@
+{
+  "language": "ja-JP",
+  "scope_ko": "진화 전 대현자의 일본어 응답과 통지. 시각은 공식 미리보기의 시작 기준이며 일본어 음성, 자막, 파형을 대조한 근사치다. 모라/초에는 해당 구절 안의 쉼이 포함된다.",
+  "anime_observations": [
+    {
+      "episode": "S1E11",
+      "mode": "answer",
+      "media": "https://video-ssl.itunes.apple.com/itunes-assets/Video123/v4/cd/e8/13/cde813d6-895b-0512-1e5e-a0545ffebf07/mzvf_3626922824397729097.640x478.h264lc.U.p.m4v",
+      "boundary_uncertainty_s_approx": 0.1,
+      "kai_vowel_window_s": [
+        5.44,
+        5.71
+      ],
+      "first_body_consonant_s_approx": 6.41,
+      "gap_from_kai_vowel_end_to_body_s_approx": 0.7,
+      "phrases": [
+        {
+          "text_ja": "視覚を閉ざし",
+          "start_s": 6.42,
+          "end_s": 7.4,
+          "mora": 7,
+          "mora_per_s_approx": 7.1
+        },
+        {
+          "text_ja": "命は助かります",
+          "start_s": 10.04,
+          "end_s": 11.06,
+          "mora": 10,
+          "mora_per_s_approx": 9.8
+        }
+      ]
+    },
+    {
+      "episode": "S1E23",
+      "mode": "report_and_confirmation",
+      "media": "https://video-ssl.itunes.apple.com/itunes-assets/Video123/v4/1c/37/81/1c3781c4-e219-7033-00f6-663cd4f84cc6/mzvf_11190681675208754197.640x478.h264lc.U.p.m4v",
+      "boundary_uncertainty_s_approx": 0.1,
+      "phrases": [
+        {
+          "text_ja": "属性は空です",
+          "start_s": 13.19,
+          "end_s": 14.84,
+          "mora": 9,
+          "mora_per_s_approx": 5.5
+        },
+        {
+          "text_ja": "アリス・ロンドと統合しますか",
+          "start_s": 18.93,
+          "end_s": 20.59,
+          "mora": 15,
+          "mora_per_s_approx": 9.0
+        }
+      ],
+      "pitch_estimates": {
+        "method_ko": "배경과 음성을 모델로 분리한 방송 믹스에서 측정한 유성부 기본주파수. 음악과 음성 효과, 분리 오차가 남는다.",
+        "median_f0_hz_approx_in_phrase_order": [
+          227,
+          253
+        ]
+      }
+    }
+  ],
+  "comparisons": [
+    {
+      "name": "PSYCHO-PASS / ドミネーター",
+      "aspect_ko": "측정 결과를 읽는 구절과 판정을 내리는 구절의 분리",
+      "media": "https://www.youtube.com/watch?v=-k2VkKYryNA"
+    },
+    {
+      "name": "Spectee / 荒木ゆい",
+      "aspect_ko": "지진 안내의 두 번째 문장을 읽는 속도",
+      "media": "https://jp.spectee-voice.com/voice/audios/scene-03.mp3",
+      "start_s_approx": 7.12,
+      "end_s_approx": 11.14,
+      "mora": 33,
+      "mora_per_s_approx": 8.2
+    }
+  ],
+  "prototype": {
+    "source_ko": "Supertonic 3의 일반 합성 음성 F1. 일본어 일식 답변 시안.",
+    "text_ja": "解。月が太陽と地球の間に入り、その光を遮るためです。",
+    "previous": {
+      "audio_file": "voice-ja-fx.mp3",
+      "prefix_duration_s": 0.383,
+      "gap_after_prefix_s": 0.457,
+      "body_phrase_durations_s": [
+        2.506,
+        2.516
+      ],
+      "gap_between_body_phrases_s": 0.354,
+      "body_phrase_mora": [
+        19,
+        14
+      ],
+      "body_phrase_mora_per_s": [
+        7.58,
+        5.57
+      ],
+      "reverb_predelay_ms": 32,
+      "reverb_decay_setting_s": 0.6,
+      "loudness_integrated_lufs": -12.92
+    },
+    "revised": {
+      "audio_file": "voice-ja-report.mp3",
+      "prefix_duration_s": 0.2833,
+      "gap_after_prefix_s": 0.6,
+      "body_phrase_durations_s": [
+        2.5007,
+        1.5588
+      ],
+      "gap_between_body_phrases_s": 0.14,
+      "body_phrase_mora": [
+        19,
+        14
+      ],
+      "body_phrase_mora_per_s": [
+        7.6,
+        8.98
+      ],
+      "reverb_predelay_ms": 15,
+      "reverb_decay_setting_s": 0.276,
+      "body_wet_rms_db_relative_to_dry": -18,
+      "pitch_shift_semitones": 0,
+      "loudness_integrated_lufs": -12.92,
+      "true_peak_dbtp": -2.41
+    },
+    "scope_ko": "리버브 값은 시안 제작에 사용한 설정이다. 간격은 직접음 기준이어서 실제 재생에서는 여백에 잔향이 들릴 수 있다."
+  },
+  "phonetics": {
+    "study_ko": "일본어 자발화 코퍼스의 말속도 지각, 모라 수와 휴지 비율",
+    "url": "https://www.jstage.jst.go.jp/article/onseikenkyu/12/1/12_KJ00007631912/_article/-char/ja/"
+  }
+}

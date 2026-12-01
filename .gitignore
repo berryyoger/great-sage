@@ -2,3 +2,10 @@ dist/
 node_modules/
 .env
 .env.*
+!.env.example
+studio/authoring/film/build/
+__pycache__/
+.DS_Store
+Thumbs.db
+studio/authoring/voice/build/
+studio/authoring/prism-study/build/
