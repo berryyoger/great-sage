@@ -3,6 +3,8 @@ import { mountOrb } from './orb.js';
 import { mountStage } from './stage.js';
 import { matchPreset } from './presets.js';
 import { createPlayer } from './playback.js';
+import { createDeviceVoice } from './device-voice.js';
+import { createQuestionRecorder } from './record-question.js';
 
 const el = id => document.getElementById(id);
 const orb = mountOrb(el('orb'));
@@ -12,6 +14,7 @@ const micKey = 'sage:mic';
 const sage = el('sage');
 const form = el('form');
 const input = el('input');
+const recordButton = el('record-fallback');
 
 function stored(storage, key, fallback) {
   try { return JSON.parse(window[storage].getItem(key)) ?? fallback; }
@@ -38,6 +41,8 @@ let turn = null;
 let lastCue = -1;
 let returnTimer;
 let feedbackTimer;
+let inputRevision = 0;
+let recordState = '';
 
 const actionLabels = {
   waiting: '대현자 호출 대기. 마이크 끄기',
@@ -60,19 +65,26 @@ function render() {
   const state = phase || micState;
   document.body.dataset.state = state;
   const defaultLabel = listener.supported ? '대현자. 마이크를 켠 뒤 대현자라고 불러 주세요.' : '대현자에게 텍스트로 질문하기';
-  sage.setAttribute('aria-label', actionLabels[state] || (micOn ? actionLabels.waiting : defaultLabel));
+  const recordingLabel = recordState === 'recording' ? '녹음을 마치고 질문 보내기' : recordState ? '녹음 취소' : '';
+  sage.setAttribute('aria-label', recordingLabel || actionLabels[state] || (micOn ? actionLabels.waiting : defaultLabel));
   orb.setState(state);
   text('phase-announcement', announcements[state] || '');
 }
 function setPhase(next) {
   if (phase !== next) { phase = next; render(); }
 }
-function notice(message = '') {
+function notice(message = '', persistent = false) {
   clearTimeout(feedbackTimer);
   const element = el('feedback');
   element.hidden = !message;
   text('feedback', message);
-  if (message) feedbackTimer = setTimeout(() => notice(), 6500);
+  if (message && !persistent) feedbackTimer = setTimeout(() => notice(), 6500);
+}
+function heard(value = '') {
+  const element = el('heard');
+  text('heard', value);
+  element.hidden = !value;
+  element.scrollTop = element.scrollHeight;
 }
 function idle() {
   document.body.dataset.view = 'idle';
@@ -85,6 +97,8 @@ function resetTurn() {
   turn = null;
   previous?.controller.abort();
   player.stop();
+  deviceVoice.stop();
+  heard();
   lastCue = -1;
   text('subtitle', '');
   notice();
@@ -105,17 +119,48 @@ function complete() {
     if (turn === completed) leaveAnswer();
   }, 1700);
 }
-function openInput() {
+function resetRecording() {
+  recordState = '';
+  input.disabled = false;
+  recordButton.disabled = false;
+  recordButton.textContent = '이번 질문만 녹음해 보내기';
+}
+function cancelRecording() {
+  recorder.cancel();
+  resetRecording();
+}
+async function offerRecording(revision) {
+  if (!recorder.supported) return;
+  try {
+    const response = await fetch('/api/status', {cache:'no-store'});
+    const status = response.ok && await response.json();
+    if (revision === inputRevision && !form.hidden && status.configured) recordButton.hidden = false;
+  } catch { /* Text input is available even when the server is offline. */ }
+}
+function embeddedMicBlocked() {
+  const policy = document.permissionsPolicy || document.featurePolicy;
+  return window.top !== window && policy?.allowsFeature?.('microphone') === false;
+}
+function openInput(draft = '', allowRecording = !listener.supported, blockedByFrame = false) {
+  cancelRecording();
   resetTurn();
   idle();
+  const revision = ++inputRevision;
   form.hidden = false;
+  recordButton.hidden = true;
+  el('open-standalone').hidden = !blockedByFrame;
+  input.value = draft;
   listener.pause();
   setPhase('');
   input.focus();
+  if (allowRecording && !blockedByFrame) void offerRecording(revision);
 }
 function closeInput(focusSage = true) {
+  inputRevision++;
+  cancelRecording();
   form.hidden = true;
   input.value = '';
+  recordButton.hidden = true;
   if (focusSage) sage.focus({ preventScroll: true });
 }
 function paintCue(index, progress, withinCue) {
@@ -152,15 +197,14 @@ const player = createPlayer({
     if (!turn?.report) return;
     document.body.dataset.view = 'idle';
     setPhase('blocked');
-    notice('원을 누르면 응답 음성이 재생됩니다.');
+    notice('원을 누르면 응답 음성이 재생됩니다.', true);
     listener.resume();
   },
   onError(message) {
     if (!turn?.report) return;
     const current = turn;
-    if (!current.silent) {
-      notice(message + ' 자막으로 이어갑니다.');
-      playReport(current, true);
+    if (current.voiceMode === 'service') {
+      playReport(current, 'device');
       return;
     }
     text('subtitle', current.report.spoken);
@@ -172,20 +216,35 @@ const player = createPlayer({
   },
 });
 
-function playReport(current, silent = current.localClock) {
+const deviceVoice = createDeviceVoice({
+  onCue: paintCue,
+  onEnd: complete,
+  onError() {
+    if (turn?.voiceMode !== 'device') return;
+    notice('일본어 음성을 재생할 수 없어 자막으로 답합니다.');
+    playReport(turn, 'captions');
+  },
+});
+
+function playReport(current, mode = current.localClock ? 'device' : 'service') {
   if (current !== turn || !current.report) return;
   listener.pause();
   player.stop();
-  current.silent = Boolean(silent);
+  deviceVoice.stop();
+  current.voiceMode = mode;
   lastCue = -1;
   idle();
   text('subtitle', '');
   setPhase('preparing');
   const { cues, audioUrl, timings, duration } = current.report;
+  if (mode === 'device') {
+    deviceVoice.play({cues,signal:current.controller.signal});
+    return;
+  }
   // A fast local answer still gets one contraction before its opening glyph.
   // Network, synthesis and decoding all run during that beat.
   const notBefore = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : current.acceptedAt + 330;
-  void player.play({ cues, audioUrl, timings, duration, notBefore, muted: current.silent, signal: current.controller.signal });
+  void player.play({ cues, audioUrl, timings, duration, notBefore, muted: mode === 'captions', signal: current.controller.signal });
 }
 
 const clockWords = /^(?:대현자(?:님)?|지금|현재|한국표준시|한국|서울|은|이|여기|시각|시간|몇|시|인지|야|예요|에요|인가요|입니까|알려|말해|줘|줄래|주세요|되었어|됐어|됐나요|[\s?.,!])+$/u;
@@ -204,13 +263,15 @@ async function ask(raw) {
   if (!question) return;
   resetTurn();
   listener.pause();
-  const current = { question, acceptedAt: performance.now(), controller: new AbortController(), report: null, localClock: false, silent: false };
+  const current = { question, acceptedAt: performance.now(), controller: new AbortController(), report: null, localClock: false };
   turn = current;
   idle();
   setPhase('thinking');
+  let deadline;
   try {
     let report = matchPreset(question);
     if (!report) {
+      deadline = setTimeout(() => current.controller.abort(new DOMException('Answer timed out','TimeoutError')), 35000);
       const response = await fetch('/api/ask', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         signal: current.controller.signal, body: JSON.stringify({ question, history }),
@@ -220,7 +281,7 @@ async function ask(raw) {
       if (response.ok) report = data;
       else if (data.code === 'missing_key') {
         report = localClock(question);
-        if (!report) throw new Error('서버의 AI 연결을 기다리고 있습니다.');
+        if (!report) throw new Error('자유 질문에 답하려면 서버에 OpenAI API 키를 연결해야 합니다. 지금은 일식의 원인이나 1킬로그램과 1,000그램의 무게를 물어볼 수 있습니다.');
         current.localClock = true;
       } else throw new Error(data.error || '답변을 받지 못했습니다. 다시 시도해 주세요.');
     }
@@ -232,13 +293,12 @@ async function ask(raw) {
     save('sessionStorage', sessionKey, history);
     playReport(current);
   } catch (error) {
-    if (current !== turn || current.controller.signal.aborted) return;
-    resetTurn();
-    idle();
-    setPhase('');
-    notice(error instanceof TypeError ? '서버에 연결할 수 없습니다. 연결 상태를 확인해 주세요.' : error.message);
-    listener.resume();
-  }
+    if (current !== turn) return;
+    const timedOut = current.controller.signal.reason?.name === 'TimeoutError';
+    openInput(question, false);
+    notice(timedOut ? '응답 시간이 길어졌습니다. 입력한 질문을 다시 보낼 수 있습니다.' :
+      error instanceof TypeError ? '서버에 연결할 수 없습니다. 질문을 보관했습니다.' : error.message, true);
+  } finally { clearTimeout(deadline); }
 }
 
 const listener = createWakeListener({
@@ -249,19 +309,56 @@ const listener = createWakeListener({
       resetTurn();
       idle();
       phase = '';
-    }
+    } else heard();
     render();
   },
-  onTranscript() { /* Interim speech stays private until the question is complete. */ },
+  onTranscript(value) { if (micState === 'listening' && !turn && form.hidden) heard(value); },
+  onEmpty() { heard(); notice('질문을 듣지 못했습니다. “대현자”라고 다시 부른 뒤 질문해 주세요.'); },
   onQuestion(value) { if (form.hidden) void ask(value); },
-  onError(message) {
+  onError(message, code, draft = '') {
     micOn = false;
     micState = 'off';
     save('localStorage', micKey, false);
-    if (interacted && !turn) openInput();
+    const frame = embeddedMicBlocked() || (window.top !== window && ['not-allowed','service-not-allowed'].includes(code));
+    if (interacted && !turn) openInput(draft, ['network','service-not-allowed','unsupported','language-not-supported','service-unavailable','start-failed'].includes(code), frame);
     render();
     notice(message);
   },
+});
+
+const recorder = createQuestionRecorder({
+  onLevel: value => orb.setInputLevel(value),
+  onState(state) {
+    recordState = state;
+    recordButton.disabled = state !== 'recording';
+    recordButton.textContent = state === 'recording' ? '녹음 마치고 보내기' : '질문을 받아쓰는 중';
+    setPhase(state === 'recording' ? 'listening' : 'thinking');
+    if (state === 'recording') notice('질문을 말씀해 주세요.');
+  },
+  onTranscript(value) {
+    closeInput();
+    void ask(value);
+  },
+  onError(message) {
+    resetRecording();
+    setPhase('');
+    notice(message);
+    if (!form.hidden) input.focus();
+  },
+});
+
+recordButton.addEventListener('click', () => {
+  if (recordState === 'recording') { recorder.finish(); return; }
+  if (recordState) return;
+  void player.unlock();
+  listener.pause();
+  recordState = 'starting';
+  input.disabled = true;
+  recordButton.disabled = true;
+  recordButton.textContent = '마이크 연결 중';
+  notice();
+  render();
+  void recorder.start();
 });
 
 sage.setAttribute('aria-keyshortcuts', '/ Escape');
@@ -272,6 +369,11 @@ el('subtitle').setAttribute('aria-atomic', 'true');
 sage.addEventListener('click', () => {
   interacted = true;
   void player.unlock();
+  if (recordState) {
+    if (recordState === 'recording') recorder.finish();
+    else { cancelRecording(); setPhase(''); render(); notice(); }
+    return;
+  }
   if (phase === 'blocked') {
     listener.pause();
     notice();
@@ -280,13 +382,28 @@ sage.addEventListener('click', () => {
     return;
   }
   if (turn) { leaveAnswer(); return; }
-  if (!listener.supported) { openInput(); return; }
-  if (!form.hidden) closeInput();
+  if (embeddedMicBlocked()) {
+    if (form.hidden) openInput('', false, true);
+    notice('이 화면에서는 마이크 사용이 차단되어 있습니다. 새 탭에서 열거나 질문을 입력해 주세요.', true);
+    return;
+  }
+  if (!listener.supported) {
+    if (form.hidden) {
+      openInput('', true);
+      notice('이 브라우저에서는 음성 호출을 지원하지 않습니다. 질문을 입력해 주세요.');
+    } else input.focus();
+    return;
+  }
+  if (!form.hidden) {
+    closeInput();
+    if (micOn) { notice(); listener.resume(); return; }
+  }
   notice();
   micOn = !micOn;
   if (micOn) {
     listener.resume();
     listener.start();
+    if (micOn && micState !== 'listening') notice('“대현자”라고 부른 뒤 질문을 말씀해 주세요.');
   } else listener.stop();
   save('localStorage', micKey, micOn);
   render();
@@ -310,6 +427,7 @@ document.addEventListener('keydown', event => {
       event.preventDefault();
       closeInput();
       notice();
+      setPhase('');
       listener.resume();
     } else if (turn) {
       event.preventDefault();

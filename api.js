@@ -114,33 +114,42 @@ function requiredText(value, limit, label) {
   return trimmed;
 }
 
+async function readLimited(request, limit, signal = request.signal) {
+  const tooLarge = () => new ApiError(413, '요청 용량이 너무 큽니다.');
+  if (Number(request.headers.get('content-length')) > limit) throw tooLarge();
+  const reader = request.body?.getReader();
+  if (!reader) throw new ApiError(400, '요청 내용이 비어 있습니다.');
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  signal.addEventListener('abort', cancel, { once: true });
+  const chunks = [];
+  let received = 0;
+  try {
+    for (;;) {
+      signal.throwIfAborted();
+      const { done, value } = await reader.read();
+      signal.throwIfAborted();
+      if (done) break;
+      received += value.byteLength;
+      if (received > limit) {
+        cancel();
+        throw tooLarge();
+      }
+      chunks.push(value);
+    }
+    return new Blob(chunks);
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    reader.releaseLock();
+  }
+}
+
 async function readInput(request) {
   if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
     throw new ApiError(415, 'JSON 형식으로 요청해 주세요.');
   }
-  const limit = 64 * 1024;
-  if (Number(request.headers.get('content-length')) > limit) throw new ApiError(413, '요청 내용이 너무 깁니다.');
-  const reader = request.body?.getReader();
-  if (!reader) throw new ApiError(400, '요청 내용이 비어 있습니다.');
-  const decoder = new TextDecoder();
-  let raw = '';
-  let received = 0;
+  const bytes = await readLimited(request, 64 * 1024);
   try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      received += value.byteLength;
-      if (received > limit) {
-        await reader.cancel();
-        throw new ApiError(413, '요청 내용이 너무 깁니다.');
-      }
-      raw += decoder.decode(value, { stream: true });
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  try {
-    const body = JSON.parse(raw + decoder.decode());
+    const body = JSON.parse(await bytes.text());
     if (body && typeof body === 'object' && !Array.isArray(body)) return body;
   } catch { /* Return the same message for all invalid JSON inputs. */ }
   throw new ApiError(400, '요청 형식을 확인해 주세요.');
@@ -149,10 +158,11 @@ async function readInput(request) {
 async function callOpenAI(path, payload, env, signal) {
   const key = env.OPENAI_API_KEY?.trim();
   if (!key) throw new ApiError(503, '서버에 OpenAI API 키가 연결되어 있지 않습니다.');
+  const multipart = payload instanceof FormData;
   const upstream = await fetch(API_ROOT + path, {
     method: 'POST',
-    headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    headers: { Authorization: 'Bearer ' + key, ...(!multipart && { 'Content-Type': 'application/json' }) },
+    body: multipart ? payload : JSON.stringify(payload),
     signal,
   });
   if (upstream.ok) return upstream;
@@ -262,6 +272,61 @@ async function speak(body, env, signal) {
   return new Response(response.body, { headers: { ...PRIVATE_HEADERS, 'Content-Type': 'audio/mpeg' } });
 }
 
+const RECORDING_BYTES = 1024 * 1024;
+const AUDIO_CONTAINERS = {
+  'audio/webm': { extension: 'webm', signature: [0x1a, 0x45, 0xdf, 0xa3], offset: 0 },
+  'audio/mp4':  { extension: 'mp4', signature: [0x66, 0x74, 0x79, 0x70], offset: 4 },
+  'audio/ogg':  { extension: 'ogg', signature: [0x4f, 0x67, 0x67, 0x53], offset: 0 },
+};
+
+async function transcribe(request, env) {
+  if (!env.OPENAI_API_KEY?.trim()) throw new ApiError(503, '서버에 OpenAI API 키가 연결되어 있지 않습니다.');
+  const contentType = request.headers.get('content-type') || '';
+  if (!/^multipart\/form-data\s*;/i.test(contentType)) throw new ApiError(415, '녹음 파일을 첨부해 주세요.');
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  request.signal.addEventListener('abort', abort, { once: true });
+  if (request.signal.aborted) abort();
+  const timeout = setTimeout(abort, 30_000);
+  try {
+    const bytes = await readLimited(request, RECORDING_BYTES + 8192, controller.signal);
+    let form;
+    try {
+      form = await new Response(bytes, { headers: { 'Content-Type': contentType } }).formData();
+    } catch {
+      throw new ApiError(400, '녹음 파일을 읽지 못했습니다.');
+    }
+    const file = form.get('file');
+    if (!(file instanceof Blob) || [...form.keys()].length !== 1 || !file.size) {
+      throw new ApiError(400, '질문 녹음 파일 하나를 첨부해 주세요.');
+    }
+    if (file.size > RECORDING_BYTES) throw new ApiError(413, '녹음 파일이 너무 큽니다.');
+    const mime = file.type.split(';')[0].trim().toLowerCase();
+    const container = Object.hasOwn(AUDIO_CONTAINERS, mime) && AUDIO_CONTAINERS[mime];
+    if (!container) throw new ApiError(415, '지원하는 녹음 형식은 WebM, MP4, Ogg입니다.');
+    const header = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+    if (!container.signature.every((value, index) => header[container.offset + index] === value)) {
+      throw new ApiError(415, '녹음 파일 형식이 올바르지 않습니다.');
+    }
+    const body = new FormData();
+    body.set('file', file, 'question.' + container.extension);
+    body.set('model', 'gpt-4o-mini-transcribe');
+    body.set('language', 'ko');
+    const response = await callOpenAI('/audio/transcriptions', body, env, controller.signal);
+    const result = await response.json();
+    const text = typeof result?.text === 'string' ? result.text.trim() : '';
+    if (!text || text.length > 2000) throw new ApiError(422, '질문을 알아듣지 못했습니다. 짧게 다시 말해 주세요.');
+    return json({ text });
+  } catch (error) {
+    if (request.signal.aborted) throw new ApiError(499, '녹음을 취소했습니다.');
+    if (controller.signal.aborted) throw new ApiError(504, '음성 변환 시간이 초과되었습니다. 다시 시도해 주세요.');
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+    request.signal.removeEventListener('abort', abort);
+  }
+}
+
 export async function handleApi(request, env) {
   const url = new URL(request.url);
   try {
@@ -269,13 +334,14 @@ export async function handleApi(request, env) {
       if (request.method !== 'GET') return json({ error: 'GET 요청만 지원합니다.' }, 405, { Allow: 'GET' });
       return json({ configured: Boolean(env.OPENAI_API_KEY?.trim()) });
     }
-    if (!['/api/ask', '/api/speak'].includes(url.pathname)) return json({ error: '요청한 기능을 찾을 수 없습니다.' }, 404);
+    if (!['/api/ask', '/api/speak', '/api/transcribe'].includes(url.pathname)) return json({ error: '요청한 기능을 찾을 수 없습니다.' }, 404);
     if (request.method !== 'POST') return json({ error: 'POST 요청만 지원합니다.' }, 405, { Allow: 'POST' });
     // The owner-private Sites gateway authenticates incoming requests.
     const origin = request.headers.get('origin');
     if ((origin && origin !== url.origin) || request.headers.get('sec-fetch-site') === 'cross-site') {
       throw new ApiError(403, '이 사이트 안에서 요청해 주세요.');
     }
+    if (url.pathname === '/api/transcribe') return await transcribe(request, env);
     const body = await readInput(request);
     if (url.pathname === '/api/ask') return await ask(body, env, request.signal);
     return await speak(body, env, request.signal);

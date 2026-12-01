@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 process.chdir(fileURLToPath(new URL('.', import.meta.url)));
 
 const resources = {};
-const scripts = ['app', 'orb', 'voice', 'presets', 'stage', 'scenes', 'celestial', 'diagram', 'playback'];
+const scripts = ['app', 'orb', 'voice', 'presets', 'stage', 'scenes', 'celestial', 'diagram', 'playback', 'record-question', 'device-voice'];
 for (const [file, type] of [
   ['index.html', 'text/html; charset=utf-8'], ['style.css', 'text/css; charset=utf-8'],
   ...scripts.map(name => [name + '.js', 'text/javascript; charset=utf-8']),

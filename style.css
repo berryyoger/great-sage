@@ -90,6 +90,10 @@ body:not([data-view=answer]) #subtitle {display:none}
 body[data-view=answer] .prompt {top:auto;bottom:max(.85rem,env(safe-area-inset-bottom))}
 #feedback {margin:0 0 .5rem;color:#c9cad1;font-size:.94rem;line-height:1.5;word-break:keep-all}
 #feedback:empty {display:none}
+#heard {margin:0 0 .45rem;color:#f1f0f4;font-size:1.05rem;line-height:1.5;overflow-wrap:anywhere;max-height:4.5em;overflow-y:auto}
+#record-fallback {background:transparent;color:#dbdce2;border:0;border-bottom:1px solid #686872;padding:.6rem .25rem;font:inherit;cursor:pointer}
+#record-fallback:disabled {opacity:.55}
+#open-standalone {display:inline-block;color:#dbdce2;margin-top:.7rem;text-underline-offset:.2em}
 #input {
   appearance:none;width:100%;border:0;border-bottom:1px solid #62646b;border-radius:0;
   padding:.6rem .25rem;background:transparent;color:white;font:inherit;font-size:1rem;text-align:center;

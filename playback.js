@@ -2,6 +2,8 @@ const ROOM_DECAY = 0.42;
 const ROOM_PREDELAY = 0.019;
 const ROOM_TAIL = ROOM_PREDELAY + ROOM_DECAY + 0.06;
 const WET_GAIN = 10 ** (-15 / 20);
+const LOCAL_AUDIO_TIMEOUT = 8000;
+const SPEECH_AUDIO_TIMEOUT = 15000;
 
 function pauseAfter(cue, index) {
   return index === 0 && /^\s*(解|答|かい)[。．.！!?？\s]*$/u.test(cue.ja) ? 0.60 : 0.20;
@@ -17,7 +19,7 @@ function mutedTiming(cues, timings, duration) {
     next = start + speech + (i + 1 < cues.length ? pauseAfter(cue, i) : ROOM_TAIL);
     return start;
   });
-  return { starts, duration: duration > starts.at(-1) ? duration : next };
+  return { starts, duration: Number.isFinite(duration) && duration > starts.at(-1) ? duration : next };
 }
 
 // Measure the onset in each synthesized clip so the caption follows the voice,
@@ -68,13 +70,34 @@ async function readAudio(context, url, options) {
     const problem = await response.json().catch(() => null);
     throw new Error(problem?.error || '응답 음성을 불러오지 못했습니다.');
   }
-  return context.decodeAudioData(await response.arrayBuffer());
+  const bytes = await response.arrayBuffer();
+  if (options.signal.aborted) throw options.signal.reason;
+  return context.decodeAudioData(bytes);
+}
+
+// Decoders need not support AbortSignal. Settle the caller even if decoding
+// never returns, and let the owning turn cancel any requests still in flight.
+async function waitForPlan(plan, signal, timeoutMs) {
+  let cancel;
+  let timer;
+  const interrupted = new Promise((_, reject) => {
+    cancel = () => reject(signal.reason);
+    signal.addEventListener('abort', cancel, { once: true });
+    timer = setTimeout(() => reject(new Error('응답 음성을 준비하는 시간이 초과되었습니다.')), timeoutMs);
+  });
+  try {
+    return await Promise.race([plan, interrupted]);
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    clearTimeout(timer);
+  }
 }
 
 export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
   let context;
   let impulse;
   let active;
+  const openingClips = new Map();
 
   function release(turn) {
     turn.controller.abort();
@@ -142,8 +165,8 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
     if (active === turn) turn.frame = requestAnimationFrame(() => tick(turn));
   }
 
-  function markBlocked(turn) {
-    if (active !== turn || turn.blocked) return;
+  function markBlocked(turn, retry = false) {
+    if (active !== turn || (turn.blocked && !retry)) return;
     turn.blocked = true;
     cancelAnimationFrame(turn.frame);
     onLevel?.(0);
@@ -154,15 +177,21 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
     if (context && context.state !== 'closed') return context;
     const Constructor = globalThis.AudioContext || globalThis.webkitAudioContext;
     if (!Constructor) throw new Error('이 브라우저는 응답 음성 재생을 지원하지 않습니다. 무음으로 이용할 수 있습니다.');
-    context = new Constructor();
+    const ctx = new Constructor();
+    context = ctx;
     impulse = null;
-    context.addEventListener('statechange', () => {
+    ctx.addEventListener('statechange', () => {
       const turn = active;
-      if (!turn?.plan || turn.muted) return;
-      if (context.state === 'running') startSound(turn);
+      if (turn?.context !== ctx) return;
+      if (ctx.state === 'closed') {
+        fail(turn, new Error('응답 음성 재생이 중단되었습니다.'));
+        return;
+      }
+      if (!turn.plan) return;
+      if (ctx.state === 'running') startSound(turn);
       else if (turn.started) markBlocked(turn);
     });
-    return context;
+    return ctx;
   }
 
   // Invoke synchronously from a click or submit. A blocked resume() can stay
@@ -184,22 +213,38 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
     }
   }
 
-  async function livePlan(turn, ctx, cues) {
-    const buffers = await Promise.all(cues.map(cue => readAudio(ctx, '/api/speak', {
-      method: 'POST', signal: turn.controller.signal,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ spoken: cue.ja, language: 'ja' }),
-    })));
+  async function loadPlan(ctx, signal, cues, audioUrl, timings) {
+    if (audioUrl) {
+      const buffer = await readAudio(ctx, audioUrl, { signal });
+      const starts = timings || mutedTiming(cues).starts;
+      if (starts.at(-1) >= buffer.duration) throw new Error('예시 음성과 자막 길이가 맞지 않습니다.');
+      return { starts, duration: buffer.duration, clips: [{ buffer, time: 0, offset: 0, length: buffer.duration }] };
+    }
+    // Only the two fixed openings recur. Reuse their checked audio in this
+    // player; response text and full reports never enter the cache.
+    const segments = await Promise.all(cues.map(async (cue, index) => {
+      const opening = index === 0 && (cue.ja === '解。' || cue.ja === '問。');
+      if (opening && openingClips.has(cue.ja)) return openingClips.get(cue.ja);
+      const buffer = await readAudio(ctx, '/api/speak', {
+        method: 'POST', signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ spoken: cue.ja, language: 'ja' }),
+      });
+      if (signal.aborted) throw signal.reason;
+      const segment = { buffer, span: speechSpan(buffer) };
+      if (opening) openingClips.set(cue.ja, segment);
+      return segment;
+    }));
+    if (signal.aborted) throw signal.reason;
     const starts = [];
     let onset = 0.065;
-    const clips = buffers.map((buffer, i) => {
-      const span = speechSpan(buffer);
+    const clips = segments.map(({ buffer, span }, i) => {
       const offset = Math.max(0, span.start - 0.022);
       const end = Math.min(buffer.duration, span.end + 0.035);
       starts.push(onset);
       const time = onset - (span.start - offset);
       onset += span.end - span.start;
-      if (i + 1 < buffers.length) onset += pauseAfter(cues[i], i);
+      if (i + 1 < segments.length) onset += pauseAfter(cues[i], i);
       return { buffer, time, offset, length: end - offset };
     });
     return { starts, duration: onset + ROOM_TAIL, clips, reverb: true };
@@ -264,10 +309,14 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
   async function resume() {
     const turn = active;
     if (!turn || turn.muted) return false;
+    if (turn.context?.state === 'closed') {
+      fail(turn, new Error('응답 음성 재생이 중단되었습니다.'));
+      return false;
+    }
     const allowed = await unlock();
     if (active !== turn) return false;
     if (allowed) startSound(turn);
-    else if (turn.plan) markBlocked(turn);
+    else if (turn.plan) markBlocked(turn, true);
     return allowed;
   }
 
@@ -284,9 +333,12 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
     signal?.addEventListener('abort', turn.cancel, { once: true });
     try {
       if (!Array.isArray(cues) || !cues.length) throw new Error('표시할 응답이 없습니다.');
-      if (timings && (timings.length !== cues.length || timings.some((t, i) =>
+      if (timings != null && (!Array.isArray(timings) || timings.length !== cues.length || timings.some((t, i) =>
         !Number.isFinite(t) || t < 0 || (i > 0 && t < timings[i - 1])))) {
-        throw new Error('예시 응답의 자막 시간을 읽지 못했습니다.');
+        if (!muted) throw new Error('예시 응답의 자막 시간을 읽지 못했습니다.');
+        // A damaged audio timeline must not prevent the caption-only fallback.
+        timings = undefined;
+        duration = undefined;
       }
       if (muted) {
         turn.plan = mutedTiming(cues, timings, duration);
@@ -298,16 +350,11 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
         return;
       }
       const ctx = audioContext();
+      turn.context = ctx;
       const ready = unlock();
-      let plan;
-      if (audioUrl) {
-        const buffer = await readAudio(ctx, audioUrl, { signal: turn.controller.signal });
-        const starts = timings || mutedTiming(cues).starts;
-        if (starts.at(-1) >= buffer.duration) throw new Error('예시 음성과 자막 길이가 맞지 않습니다.');
-        plan = { starts, duration: buffer.duration, clips: [{ buffer, time: 0, offset: 0, length: buffer.duration }] };
-      } else {
-        plan = await livePlan(turn, ctx, cues);
-      }
+      const audioSignal = turn.controller.signal;
+      const plan = await waitForPlan(loadPlan(ctx, audioSignal, cues, audioUrl, timings), audioSignal,
+        audioUrl ? LOCAL_AUDIO_TIMEOUT : SPEECH_AUDIO_TIMEOUT);
       if (active !== turn) return;
       turn.plan = plan;
       await ready;
