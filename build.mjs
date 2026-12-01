@@ -52,6 +52,7 @@ function serveResource(request, path) {
 const api = await readFile('api.js', 'utf8');
 const handler = `export default {fetch(request, env) {
   const path = new URL(request.url).pathname;
+  if (path === '/assets/prism.svg') return Response.redirect(new URL('/assets/sage.svg', request.url), 308);
   return path.startsWith('/api/') ? handleApi(request, env) : serveResource(request, path);
 }};`;
 await mkdir('dist/server', {recursive:true});

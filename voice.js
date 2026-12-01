@@ -8,8 +8,150 @@ const errors = {
   'language-not-supported': '이 브라우저의 음성 인식 서비스는 한국어를 지원하지 않습니다. 텍스트로 질문할 수 있습니다.',
 };
 
-export function createWakeListener({ onState, onTranscript, onQuestion, onError }) {
+// SpeechRecognition does not expose its audio track. Meter a separate local
+// stream only while recognition is capturing. The analyser has no output.
+function createInputMeter(onLevel) {
+  let capture = null;
+  let pending = false;
+  let wanted = false;
+  let generation = 0;
+  let attemptedVersion = -1;
+  let blocked = false;
+  let triedWithoutGrant = false;
+  let lastLevel = 0;
+
+  function emit(value) {
+    if (value === lastLevel) return;
+    lastLevel = value;
+    onLevel(value);
+  }
+
+  function release(input) {
+    if (!input) return;
+    cancelAnimationFrame(input.frame);
+    for (const track of input.stream.getTracks()) {
+      track.removeEventListener('ended', input.onEnded);
+      track.stop();
+    }
+    input.source?.disconnect();
+    input.analyser?.disconnect();
+    if (input.context && input.context.state !== 'closed') void input.context.close().catch(() => {});
+  }
+
+  function stop() {
+    wanted = false;
+    generation++;
+    const input = capture;
+    capture = null;
+    release(input);
+    emit(0);
+  }
+
+  function measure(input) {
+    const samples = new Uint8Array(input.analyser.fftSize);
+    let lastTime = 0;
+    let smoothed = 0;
+    function frame(now) {
+      if (capture !== input) return;
+      const elapsed = now - lastTime;
+      if (elapsed >= 32) {
+        lastTime = now;
+        input.analyser.getByteTimeDomainData(samples);
+        let sum = 0, squares = 0;
+        for (const sample of samples) {
+          const amplitude = (sample - 128) / 128;
+          sum += amplitude;
+          squares += amplitude * amplitude;
+        }
+        const mean = sum / samples.length;
+        const rms = Math.sqrt(Math.max(0, squares / samples.length - mean * mean));
+        const target = Math.min(1, Math.sqrt(Math.max(0, rms - 0.009) / 0.16));
+        const speed = target > smoothed ? 55 : 160;
+        smoothed += (target - smoothed) * (1 - Math.exp(-elapsed / speed));
+        emit(Math.round(smoothed * 100) / 100);
+      }
+      if (capture === input) input.frame = requestAnimationFrame(frame);
+    }
+    input.frame = requestAnimationFrame(frame);
+  }
+
+  async function acquire(version, media, Context) {
+    const current = () => generation === version && wanted;
+    let permission;
+    try { permission = await navigator.permissions?.query({ name: 'microphone' }); }
+    catch { /* Some browsers cannot query microphone permission. */ }
+    if (!current()) return;
+    if (permission?.state === 'denied') { blocked = true; return; }
+    if (permission?.state !== 'granted') {
+      // Some browsers authorize recognition and raw capture separately. At
+      // most one unverified request may prompt per deliberate mic activation.
+      if (triedWithoutGrant) return;
+      triedWithoutGrant = true;
+    }
+    let stream;
+    try {
+      stream = await media.getUserMedia({ audio: true, video: false });
+      if (!current()) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      const input = { stream, frame: 0 };
+      capture = input;
+      input.onEnded = () => {
+        if (capture === input) stop();
+      };
+      const tracks = stream.getAudioTracks();
+      if (!tracks.some(track => track.readyState === 'live')) { stop(); return; }
+      for (const track of tracks) track.addEventListener('ended', input.onEnded);
+      input.context = new Context();
+      input.analyser = input.context.createAnalyser();
+      input.analyser.fftSize = 1024;
+      input.source = input.context.createMediaStreamSource(stream);
+      input.source.connect(input.analyser);
+      if (input.context.state === 'suspended') {
+        // A resume may await a new user gesture. stop() can still dispose of
+        // this context and its tracks while that promise is outstanding.
+        void input.context.resume().catch(() => { if (capture === input) stop(); });
+      }
+      measure(input);
+    } catch {
+      // Failure to sample must never cancel the speech recognizer.
+      if (current()) { blocked = true; stop(); }
+    }
+  }
+
+  function start() {
+    if (typeof onLevel !== 'function' || blocked) return;
+    const media = globalThis.navigator?.mediaDevices;
+    const Context = globalThis.AudioContext || globalThis.webkitAudioContext;
+    if (!Context || !media?.getUserMedia) return;
+    wanted = true;
+    if (capture || pending || attemptedVersion === generation) return;
+    pending = true;
+    const version = generation;
+    attemptedVersion = version;
+    void acquire(version, media, Context).finally(() => {
+      pending = false;
+      // A previous session's late permission result cannot revive its meter.
+      if (wanted && generation !== version) start();
+    });
+  }
+
+  return {
+    start, stop,
+    resetPermissionAttempt() { blocked = false; triedWithoutGrant = false; },
+    yieldToRecognition() {
+      if (blocked || (!capture && !pending)) return false;
+      blocked = true;
+      stop();
+      return true;
+    },
+  };
+}
+
+export function createWakeListener({ onState, onTranscript, onQuestion, onError, onLevel }) {
   const Recognition = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
+  const meter = createInputMeter(onLevel);
   let recognition = null;
   let enabled = false;
   let paused = false;
@@ -40,10 +182,11 @@ export function createWakeListener({ onState, onTranscript, onQuestion, onError 
 
   function release() {
     clearTimeout(restartTimer);
+    meter.stop();
     if (!recognition) return;
     const old = recognition;
     recognition = null;
-    old.onend = old.onresult = old.onerror = null;
+    old.onaudiostart = old.onaudioend = old.onend = old.onresult = old.onerror = null;
     try { old.abort(); } catch { /* The browser may already have ended the session. */ }
   }
 
@@ -122,18 +265,37 @@ export function createWakeListener({ onState, onTranscript, onQuestion, onError 
       session.interimResults = true;
       const startedAt = Date.now();
       let hadResults = false;
+      let audioEnded = false;
+      session.onaudiostart = () => {
+        audioEnded = false;
+        if (recognition === session && canListen()) meter.start();
+      };
+      session.onaudioend = () => {
+        audioEnded = true;
+        if (recognition === session) meter.stop();
+      };
       session.onresult = event => {
         if (recognition !== session || !canListen()) return;
+        if (!audioEnded) meter.start();
         hadResults = true;
         quickEndings = 0;
         consume(event);
       };
       session.onerror = event => {
-        if (recognition !== session || event.error === 'no-speech' || event.error === 'aborted') return;
+        if (recognition !== session) return;
+        if (event.error === 'no-speech' || event.error === 'aborted') { meter.stop(); return; }
+        // A few devices give exclusive access to a single microphone stream.
+        // Retry recognition by itself once if both captures were in use.
+        if (event.error === 'audio-capture' && meter.yieldToRecognition()) {
+          release();
+          restartTimer = setTimeout(begin, 280);
+          return;
+        }
         fail(errors[event.error] || '음성 인식이 중단되었습니다. 마이크를 다시 켜거나 텍스트로 질문해 주세요.');
       };
       session.onend = () => {
         if (recognition !== session) return;
+        meter.stop();
         recognition = null;
         if (!canListen()) return;
         quickEndings = !hadResults && Date.now() - startedAt < 1500 ? quickEndings + 1 : 0;
@@ -165,6 +327,7 @@ export function createWakeListener({ onState, onTranscript, onQuestion, onError 
       }
       if (enabled) return;
       enabled = true;
+      meter.resetPermissionAttempt();
       quickEndings = 0;
       document.addEventListener('visibilitychange', visibilityChanged);
       begin();

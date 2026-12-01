@@ -49,12 +49,20 @@ const actionLabels = {
   complete: '응답 완료. 대기로 돌아가기',
 };
 
+const announcements = {
+  waiting: '호출을 기다립니다.', listening: '질문을 듣고 있습니다.',
+  thinking: '질문을 받았습니다. 분석합니다.', preparing: '답변을 준비합니다.',
+  speaking: '응답을 시작합니다.', blocked: '응답을 재생하려면 원을 눌러 주세요.',
+  complete: '응답을 마쳤습니다.',
+};
+
 function render() {
   const state = phase || micState;
   document.body.dataset.state = state;
   const defaultLabel = listener.supported ? '대현자. 마이크를 켠 뒤 대현자라고 불러 주세요.' : '대현자에게 텍스트로 질문하기';
   sage.setAttribute('aria-label', actionLabels[state] || (micOn ? actionLabels.waiting : defaultLabel));
-  orb.setState(({ preparing: 'thinking', blocked: 'waiting', complete: 'waiting' })[state] || state);
+  orb.setState(state);
+  text('phase-announcement', announcements[state] || '');
 }
 function setPhase(next) {
   if (phase !== next) { phase = next; render(); }
@@ -105,14 +113,23 @@ function openInput() {
   setPhase('');
   input.focus();
 }
-function closeInput(focusPrism = true) {
+function closeInput(focusSage = true) {
   form.hidden = true;
   input.value = '';
-  if (focusPrism) sage.focus({ preventScroll: true });
+  if (focusSage) sage.focus({ preventScroll: true });
 }
 function paintCue(index, progress, withinCue) {
-  if (!turn?.report) return;
-  if (phase === 'preparing' && (index >= 0 || progress > 0)) setPhase('speaking');
+  // The playback clock reaches cue zero at speech onset. Keep the preparation
+  // signal visible through network, decoding and the opening silence.
+  if (!turn?.report || index < 0) return;
+  if (phase === 'preparing' || phase === 'blocked') {
+    if (phase === 'blocked') {
+      listener.pause();
+      notice();
+    }
+    document.body.dataset.view = 'answer';
+    setPhase('speaking');
+  }
   if (index !== lastCue) {
     lastCue = index;
     const cue = turn.report.cues[index];
@@ -120,6 +137,7 @@ function paintCue(index, progress, withinCue) {
     document.body.dataset.cue = intro ? 'intro' : 'body';
     text('subtitle', cue?.ko || '');
   }
+  if (document.body.dataset.cue === 'intro') return;
   // Cue zero is the answer marker. Diagram nodes refer to the spoken body cues.
   const bodyCues = Math.max(1, turn.report.cues.length - 1);
   const bodyProgress = Math.max(0, (index - 1 + withinCue) / bodyCues);
@@ -128,11 +146,13 @@ function paintCue(index, progress, withinCue) {
 
 const player = createPlayer({
   onCue: paintCue,
+  onLevel: value => orb.setOutputLevel(value),
   onEnd: complete,
   onBlocked() {
     if (!turn?.report) return;
+    document.body.dataset.view = 'idle';
     setPhase('blocked');
-    notice('자동 재생이 차단됐습니다. 결정체를 누르면 음성이 재생됩니다.');
+    notice('원을 누르면 응답 음성이 재생됩니다.');
     listener.resume();
   },
   onError(message) {
@@ -144,6 +164,8 @@ const player = createPlayer({
       return;
     }
     text('subtitle', current.report.spoken);
+    document.body.dataset.cue = 'body';
+    document.body.dataset.view = 'answer';
     notice(message);
     stage.show(current.report.scene, 1);
     complete();
@@ -156,13 +178,14 @@ function playReport(current, silent = current.localClock) {
   player.stop();
   current.silent = Boolean(silent);
   lastCue = -1;
-  document.body.dataset.cue = 'body';
+  idle();
   text('subtitle', '');
-  document.body.dataset.view = 'answer';
   setPhase('preparing');
-  const { cues, audioUrl, timings, duration, scene } = current.report;
-  stage.show(scene, 0);
-  void player.play({ cues, audioUrl, timings, duration, muted: current.silent, signal: current.controller.signal });
+  const { cues, audioUrl, timings, duration } = current.report;
+  // A fast local answer still gets one contraction before its opening glyph.
+  // Network, synthesis and decoding all run during that beat.
+  const notBefore = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : current.acceptedAt + 330;
+  void player.play({ cues, audioUrl, timings, duration, notBefore, muted: current.silent, signal: current.controller.signal });
 }
 
 const clockWords = /^(?:대현자(?:님)?|지금|현재|한국표준시|한국|서울|은|이|여기|시각|시간|몇|시|인지|야|예요|에요|인가요|입니까|알려|말해|줘|줄래|주세요|되었어|됐어|됐나요|[\s?.,!])+$/u;
@@ -181,7 +204,7 @@ async function ask(raw) {
   if (!question) return;
   resetTurn();
   listener.pause();
-  const current = { question, controller: new AbortController(), report: null, localClock: false, silent: false };
+  const current = { question, acceptedAt: performance.now(), controller: new AbortController(), report: null, localClock: false, silent: false };
   turn = current;
   idle();
   setPhase('thinking');
@@ -219,6 +242,7 @@ async function ask(raw) {
 }
 
 const listener = createWakeListener({
+  onLevel: value => orb.setInputLevel(value),
   onState(state) {
     micState = state;
     if (state === 'listening') {

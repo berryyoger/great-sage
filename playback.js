@@ -71,7 +71,7 @@ async function readAudio(context, url, options) {
   return context.decodeAudioData(await response.arrayBuffer());
 }
 
-export function createPlayer({ onCue, onEnd, onBlocked, onError }) {
+export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
   let context;
   let impulse;
   let active;
@@ -94,6 +94,7 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError }) {
     const turn = active;
     active = null;
     release(turn);
+    onLevel?.(0);
   }
 
   function fail(turn, error) {
@@ -110,16 +111,34 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError }) {
     onEnd();
   }
 
+  function sampleOutput(turn) {
+    if (!onLevel) return;
+    if (!turn.meter || turn.outputMuted || turn.cue < 0) {
+      onLevel(0);
+      return;
+    }
+    // Measure the final audible mix, including room reflections. One short
+    // waveform window follows syllables without a separate animation clock.
+    const samples = turn.waveform;
+    turn.meter.getFloatTimeDomainData(samples);
+    let power = 0;
+    for (let i = 0; i < samples.length; i++) power += samples[i] * samples[i];
+    const floorDb = -52;
+    const rmsDb = 10 * Math.log10(power / samples.length);
+    onLevel(Math.max(0, Math.min(1, (rmsDb - floorDb) / (-12 - floorDb))));
+  }
+
   function tick(turn) {
     if (active !== turn || turn.blocked) return;
     const clock = turn.muted ? performance.now() / 1000 : context.currentTime;
-    const elapsed = Math.max(0, clock - turn.startTime);
+    const elapsed = clock - turn.startTime;
     const { starts, duration } = turn.plan;
     while (turn.cue + 1 < starts.length && starts[turn.cue + 1] <= elapsed) turn.cue++;
     const start = starts[turn.cue] ?? 0;
     const end = starts[turn.cue + 1] ?? duration;
     const withinCue = turn.cue < 0 ? 0 : Math.min(1, (elapsed - start) / Math.max(0.001, end - start));
-    onCue(turn.cue, Math.min(1, elapsed / duration), withinCue);
+    onCue(turn.cue, Math.max(0, Math.min(1, elapsed / duration)), withinCue);
+    if (active === turn) sampleOutput(turn);
     if (active === turn) turn.frame = requestAnimationFrame(() => tick(turn));
   }
 
@@ -127,6 +146,7 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError }) {
     if (active !== turn || turn.blocked) return;
     turn.blocked = true;
     cancelAnimationFrame(turn.frame);
+    onLevel?.(0);
     onBlocked();
   }
 
@@ -202,7 +222,14 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError }) {
       turn.effects.push(input, output);
       turn.output = output;
       input.connect(output);
-      output.connect(context.destination);
+      if (onLevel) {
+        const meter = context.createAnalyser();
+        meter.fftSize = 512;
+        turn.meter = meter;
+        turn.waveform = new Float32Array(meter.fftSize);
+        turn.effects.push(meter);
+        output.connect(meter).connect(context.destination);
+      } else output.connect(context.destination);
       if (turn.plan.reverb) {
         const room = context.createConvolver();
         const wet = context.createGain();
@@ -212,7 +239,8 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError }) {
         wet.gain.value = WET_GAIN;
         input.connect(room).connect(wet).connect(output);
       }
-      turn.startTime = context.currentTime + 0.025;
+      const lead = Math.max(0.025, (turn.notBefore - performance.now()) / 1000);
+      turn.startTime = context.currentTime + lead;
       for (const clip of turn.plan.clips) {
         const source = context.createBufferSource();
         turn.sources.push(source);
@@ -243,14 +271,16 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError }) {
     return allowed;
   }
 
-  async function play({ cues, audioUrl, timings, duration, muted = false, signal }) {
+  async function play({ cues, audioUrl, timings, duration, muted = false, signal, notBefore = 0 }) {
     stop();
     if (signal?.aborted) return;
     const turn = {
       controller: new AbortController(), signal, muted, sources: [], effects: [], cue: -1,
+      notBefore: Number.isFinite(notBefore) ? notBefore : 0,
       cancel: () => { if (active === turn) stop(); },
     };
     active = turn;
+    onLevel?.(0);
     signal?.addEventListener('abort', turn.cancel, { once: true });
     try {
       if (!Array.isArray(cues) || !cues.length) throw new Error('표시할 응답이 없습니다.');
@@ -260,8 +290,10 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError }) {
       }
       if (muted) {
         turn.plan = mutedTiming(cues, timings, duration);
-        turn.startTime = performance.now() / 1000;
-        turn.endTimer = setTimeout(() => finish(turn), turn.plan.duration * 1000);
+        const now = performance.now();
+        const startMs = Math.max(now, turn.notBefore);
+        turn.startTime = startMs / 1000;
+        turn.endTimer = setTimeout(() => finish(turn), startMs - now + turn.plan.duration * 1000);
         tick(turn);
         return;
       }
@@ -294,6 +326,8 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError }) {
     if (!turn.output || turn.blocked) return false;
     const gain = turn.output.gain;
     gain.setTargetAtTime(muted ? 0 : 1, context.currentTime, 0.008);
+    turn.outputMuted = Boolean(muted);
+    if (muted) onLevel?.(0);
     return true;
   }
 
