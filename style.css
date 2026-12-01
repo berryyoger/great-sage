@@ -1,66 +1,87 @@
 :root {
   color-scheme: dark;
-  --ink:#eee7d9; --soft:#b5aa9e; --gold:#d8b97d; --line:#51443c;
-  font-family:"Instrument Sans","Noto Sans KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif;
-  background:#101012; color:var(--ink);
+  background: #000;
+  color: #f4f4f6;
+  font-family: "Instrument Sans", "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  --orb-size: min(83vw, 67svh, 34rem);
 }
 * {box-sizing:border-box}
-body {margin:0;min-height:100svh;background:radial-gradient(ellipse at 50% 32%,#202024 0,#121215 56%,#0e0e10 100%)}
-button,input {font:inherit}
-button {cursor:pointer;color:inherit;background:transparent;border:0}
-button:focus-visible,input:focus-visible {outline:2px solid var(--gold);outline-offset:4px}
-button:disabled {opacity:.52;cursor:default}
+html,body {margin:0;min-height:100%;background:#000}
+main {
+  position:relative;
+  display:grid;
+  place-items:center;
+  isolation:isolate;
+  width:100%;
+  min-height:100vh;
+  min-height:100dvh;
+}
 [hidden] {display:none!important}
-.room {width:min(100%,84rem);margin:auto;padding:1.4rem clamp(1rem,4.6vw,4.5rem) 1.6rem}
-.top,.tools,.brand,.status,.actions,form,#examples {display:flex;align-items:center}
-.top {justify-content:space-between;min-height:3rem}
-.brand {gap:.73rem;font-family:"Noto Serif CJK KR","AppleMyungjo",serif;font-size:1.45rem;font-weight:650;letter-spacing:.14em}
-.seal {display:grid;place-items:center;height:1.75rem;width:1.75rem;color:#ebd7ba;border:1px solid #ac7466;background:#592e31;font-size:1.14rem;line-height:1;letter-spacing:0}
-.tools {gap:1.1rem}
-.voice-type {color:var(--soft);font-size:.875rem}
-.status {gap:.48rem;font-size:.88rem;color:var(--soft)}
-.status i {width:.43rem;height:.43rem;background:#998b7c;border-radius:50%}
-body:is([data-state=waiting],[data-state=listening],[data-state=speaking]) .status i {background:var(--gold);box-shadow:0 0 .55rem #c7a56c82}
-#mute {border-left:1px solid var(--line);padding:.35rem 0 .35rem 1.1rem;color:var(--ink);font-size:.88rem}
-.theatre {margin-top:clamp(1.1rem,3vh,2.15rem)}
-.field {position:relative;isolation:isolate;overflow:hidden;display:grid;grid-template-rows:auto 1fr auto;min-height:22rem;height:clamp(24rem,57svh,38rem);background:radial-gradient(ellipse at 50% 38%,#25232658,transparent 64%);border:1px solid #433b357d}
-.registration {inset:.4rem;position:absolute;pointer-events:none;z-index:4;display:grid;grid-template:1fr 1fr/1fr 1fr}
-.registration i {width:.72rem;height:.72rem;border-style:solid;border-color:#a58d7199;align-self:start;justify-self:start;border-width:1px 0 0 1px}
-.registration i:nth-child(2) {justify-self:end;transform:rotate(90deg)}
-.registration i:nth-child(3) {align-self:end;transform:rotate(-90deg)}
-.registration i:nth-child(4) {align-self:end;justify-self:end;transform:rotate(180deg)}
-.question-line {grid-row:1;min-height:2.7rem;text-align:center;padding:.85rem 1.4rem .1rem;z-index:2}
-#question {color:#c9bcad;font-size:.97rem;line-height:1.45;margin:0;overflow-wrap:anywhere;max-height:3em;overflow:auto}
-body[data-view=idle]:not([data-state=listening]):not([data-state=thinking]) #question {visibility:hidden}
-.projection {grid-row:2;position:relative;min-height:0}
-.projection canvas {position:absolute;inset:0;width:100%;height:100%}
-#orb {filter:saturate(.80)}
-body[data-view=answer] #orb {visibility:hidden}
-.invocation,.result {grid-row:3;text-align:center;padding:0 1.05rem clamp(1.25rem,3vh,2.55rem);align-self:end}
-.invocation h1 {font:550 clamp(1.68rem,3.45vw,3.05rem)/1.3 "Noto Serif CJK KR","AppleMyungjo",serif;letter-spacing:-.055em;margin:0}
-.invocation p {font-size:.98rem;line-height:1.55;color:var(--soft);margin:.65rem 0 0;word-break:keep-all}
-body[data-view=answer] .invocation,body[data-view=idle] .result {display:none}
-#subtitle {max-width:45rem;min-height:1.65em;margin:.35rem auto 0;line-height:1.57;font-size:clamp(1.15rem,2.25vw,1.7rem);word-break:keep-all;overflow-wrap:anywhere}
-#mark {font:500 1.15rem/1 Georgia,serif;color:#d5ad93}
-body[data-cue=intro][data-view=answer] .field {background:radial-gradient(ellipse at 50% 42%,#973f40,#612a30 72%,#4c242a)}
-body[data-cue=intro][data-view=answer] #stage {visibility:hidden}
-body[data-cue=intro][data-view=answer] #mark {position:absolute;left:50%;top:48%;transform:translate(-50%,-50%);font:500 clamp(5.2rem,10vw,9.5rem)/1 "Noto Serif CJK KR","Yu Mincho",serif;color:#f7e6c6}
-.actions {justify-content:center;gap:1rem;margin:1.05rem 0}
-.actions button {color:var(--ink);border:1px solid #776450;border-radius:2px;padding:.59rem 1.05rem;background:#272220;font-size:.9rem}
-.actions button:hover:not(:disabled),#examples button:hover {background:#332925;border-color:#ae9272}
-body[data-view=answer] #micEnable {background:transparent}
-.entry {margin:1.3rem auto 0;width:min(100%,46rem)}
-form {border-bottom:1px solid #786859;gap:.7rem;padding:.2rem 0 .45rem}
-#input {width:100%;min-width:0;background:transparent;border:0;border-radius:0;padding:.6rem .15rem;color:var(--ink);font-size:1rem}
-#input::placeholder {color:#a59a90}
-#send {font-size:.9rem;white-space:nowrap;border-left:1px solid var(--line);padding:.4rem .5rem .4rem 1rem;color:var(--gold)}
-#examples {margin:.75rem 0 .2rem;gap:.5rem;flex-wrap:wrap;justify-content:center}
-#examples button {color:#c9bcb0;padding:.43rem .68rem;border:1px solid #51443d;border-radius:2px;font-size:.875rem;background:#191719;line-height:1.35;text-align:left}
-#feedback {margin:.6rem auto 0;text-align:center;color:#ecc9ab;font-size:.89rem;line-height:1.5;word-break:keep-all}
+#sage {
+  position:relative;
+  display:block;
+  width:var(--orb-size);
+  height:var(--orb-size);
+  padding:0;
+  border:0;
+  background:transparent;
+  color:inherit;
+  touch-action:manipulation;
+  -webkit-tap-highlight-color:transparent;
+  cursor:pointer;
+}
+#sage:focus {outline:none}
+#sage:focus-visible::after {
+  content:"";
+  position:absolute;
+  width:1.6rem;
+  left:50%;bottom:6%;
+  transform:translateX(-50%);
+  border-bottom:1px solid #c4c6cd;
+}
+canvas {display:block;width:100%;height:100%}
+body[data-view=answer] #sage {
+  display:grid;
+  grid-template-rows:minmax(0,1fr) auto;
+  justify-items:center;
+  width:min(96vw,75rem);
+  height:min(80svh,46rem);
+}
+body[data-view=answer] #orb, body:not([data-view=answer]) #stage {display:none}
+#stage {grid-row:1;width:100%;height:100%;min-height:0}
+#mark,#subtitle {pointer-events:none}
+#mark {display:none}
+body[data-view=answer][data-cue=intro] #stage {visibility:hidden}
+body[data-view=answer][data-cue=intro] #mark {
+  display:block;position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+  font:400 clamp(5.1rem,14vmin,9rem)/1 "Noto Serif CJK JP","Yu Mincho",serif;
+  color:#f6f6f8;text-shadow:-1px 0 1px #9ff2ff8a,1px 0 1px #c59bff80,0 0 1.4rem #dadbff22;
+}
+#subtitle {
+  grid-row:2;display:block;width:min(90vw,45rem);
+  padding-top:.5rem;
+  font-size:clamp(1.02rem,2.2vw,1.55rem);font-weight:450;line-height:1.55;letter-spacing:-.025em;
+  text-align:center;word-break:keep-all;overflow-wrap:anywhere;text-wrap:balance;
+}
+body:not([data-view=answer]) #subtitle {display:none}
+.prompt {
+  position:absolute;z-index:1;left:50%;top:calc(50% + var(--orb-size) * .48);
+  transform:translateX(-50%);width:min(85vw,26rem);text-align:center;
+}
+body[data-view=answer] .prompt {top:auto;bottom:max(.85rem,env(safe-area-inset-bottom))}
+#feedback {margin:0 0 .5rem;color:#c9cad1;font-size:.94rem;line-height:1.5;word-break:keep-all}
 #feedback:empty {display:none}
-.sr-only {position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
-@media(max-width:620px) {
- .room{padding:.8rem .85rem 1.25rem}.brand{font-size:1.25rem}.tools{gap:.65rem}#mute{padding-left:.65rem}
- .theatre{margin-top:.7rem}.field{min-height:20rem;height:clamp(21rem,55svh,30rem)}.question-line{padding:.84rem .65rem .1rem}
- .invocation p{font-size:.91rem}.entry{margin-top:.8rem}.actions {margin:.8rem 0}
+#input {
+  appearance:none;width:100%;border:0;border-bottom:1px solid #62646b;border-radius:0;
+  padding:.6rem .25rem;background:transparent;color:white;font:inherit;font-size:1rem;text-align:center;
+}
+#input:focus {outline:none;border-color:#e9eaf0}
+#input::placeholder {color:#9698a0}
+.sr-only {
+  position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);
+  white-space:nowrap;margin:-1px;padding:0;border:0;
+}
+@media(max-height:540px) {
+  body[data-view=answer] #sage {height:60svh}
+  :root {--orb-size:min(72vw,57svh,34rem)}
 }

@@ -1,8 +1,8 @@
 const TAU = Math.PI * 2;
-const ink = '#f2eada';
-const brass = '#d4b58a';
-const accent = '#ed8e75';
-const quietLine = 'rgba(185,159,128,0.28)';
+const ink = '#f4f4f4';
+const silver = '#cdcdcd';
+const accent = '#f1f1f1';
+const quietLine = 'rgba(162,162,162,0.28)';
 const sans = '"Pretendard","Apple SD Gothic Neo","Noto Sans CJK KR","Malgun Gothic",system-ui,sans-serif';
 const serif = 'Georgia,"Noto Serif CJK KR","Batang",serif';
 const stageTypes = new Set(['eclipse', 'balance', 'sequence', 'compare', 'focus']);
@@ -104,18 +104,28 @@ function drawLabel(ctx, value, x, y, maxWidth, size, color = ink, family = sans,
   ctx.fillText(rest, x, y + size * 0.62);
 }
 
-function ticks(ctx, x, y, radius, total, color, longLength) {
-  const path = new Path2D();
-  for (let i = 0; i < total; i++) {
-    const angle = TAU * i / total;
-    const length = (i % 6 === 0 ? 1 : i % 3 === 0 ? 0.56 : 0.29) * longLength;
-    const dx = Math.cos(angle), dy = Math.sin(angle);
-    path.moveTo(x + radius * dx, y + radius * dy);
-    path.lineTo(x + (radius + length) * dx, y + (radius + length) * dy);
+// A short pair of off-axis glints bends around a lit edge. Keep the rest
+// of the frame achromatic, including the source texture and its halo.
+function prismEdge(ctx, x, y, radius, start, sweep = 0.65) {
+  const width = clamp(radius * 0.019, 0.9, 1.65);
+  const sources = [
+    [-0.65, -0.35, '120,218,249'],
+    [0.75, 0.45, '177,150,255'],
+  ];
+  for (const [dx, dy, rgb] of sources) {
+    const cx = x + dx * width, cy = y + dy * width;
+    const end = start + sweep;
+    const fade = ctx.createLinearGradient(cx + radius * Math.cos(start), cy + radius * Math.sin(start),
+      cx + radius * Math.cos(end), cy + radius * Math.sin(end));
+    fade.addColorStop(0, 'rgba(' + rgb + ',0)');
+    fade.addColorStop(0.48, 'rgba(' + rgb + ',0.85)');
+    fade.addColorStop(1, 'rgba(' + rgb + ',0)');
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, start, end);
+    ctx.lineWidth = width;
+    ctx.strokeStyle = fade;
+    ctx.stroke();
   }
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 0.8;
-  ctx.stroke(path);
 }
 
 function drawBody(ctx, image, x, y, radius, light, shade) {
@@ -146,23 +156,23 @@ function solarPlate(ctx, w, h, p, images) {
   withOpacity(ctx, ease(0.24, 0.50, p), () => {
     const hit = earth.x - earth.r + 1;
     polygon(ctx, [[moon.x, moonY - moon.r], [hit, y - earth.r * 0.73],
-      [hit, y + earth.r * 0.73], [moon.x, moonY + moon.r]], 'rgba(197,136,86,0.15)');
+      [hit, y + earth.r * 0.73], [moon.x, moonY + moon.r]], 'rgba(170,170,170,0.21)');
     polygon(ctx, [[moon.x, moonY - moon.r], [hit, y - earth.r * 0.075],
-      [hit, y + earth.r * 0.075], [moon.x, moonY + moon.r]], 'rgba(205,92,71,0.42)');
+      [hit, y + earth.r * 0.075], [moon.x, moonY + moon.r]], 'rgba(0,0,0,0.84)');
     for (const sign of [-1, 1]) {
       line(ctx, [[sun.x, y + sign * sun.r], [moon.x, moonY + sign * moon.r],
-        [hit, y + sign * earth.r * 0.075]], 'rgba(234,181,127,0.58)', 1.1);
+        [hit, y + sign * earth.r * 0.075]], 'rgba(188,188,188,0.58)', 1.1);
     }
   });
 
-  glow(ctx, sun.x, y, sun.r * 1.65, 'rgba(242,176,112,0.29)', 'rgba(163,95,68,0)');
-  drawBody(ctx, images.sun, sun.x, y, sun.r, '#fff0ca', '#daaa71');
-  circle(ctx, sun.x, y, sun.r + 3, 'rgba(204,162,110,0.5)', 0.8);
-  ticks(ctx, sun.x, y, sun.r + 5, 60, 'rgba(211,173,125,.60)', 4.5);
-  drawBody(ctx, images.earth, earth.x, y, earth.r, '#91b5b1', '#284247');
-  circle(ctx, earth.x, y, earth.r + 1.4, '#739398', 0.8);
-  drawBody(ctx, images.moon, moon.x, moonY, moon.r, '#c6b8a6', '#39373a');
-  circle(ctx, moon.x, moonY, moon.r + 0.6, '#868079', 0.7);
+  glow(ctx, sun.x, y, sun.r * 1.65, 'rgba(185,185,185,0.29)', 'rgba(108,108,108,0)');
+  drawBody(ctx, images.sun, sun.x, y, sun.r, '#fcfcfc', '#c8c8c8');
+  circle(ctx, sun.x, y, sun.r + 3, 'rgba(167,167,167,0.5)', 0.8);
+  prismEdge(ctx, sun.x, y, sun.r + 0.6, -1.16);
+  drawBody(ctx, images.earth, earth.x, y, earth.r, '#bababa', '#464646');
+  circle(ctx, earth.x, y, earth.r + 1.4, '#8d8d8d', 0.8);
+  drawBody(ctx, images.moon, moon.x, moonY, moon.r, '#c5c5c5', '#434343');
+  circle(ctx, moon.x, moonY, moon.r + 0.6, '#818181', 0.7);
   const size = clamp(w * 0.027, 12, 19);
   for (const [name, body, posY] of [['태양', sun, y], ['달', moon, moonY], ['지구', earth, y]]) {
     const bottom = posY + body.r;
@@ -178,33 +188,31 @@ function eclipseView(ctx, w, h, p, images, reduced) {
   withOpacity(ctx, camera, () => {
     const x = w / 2, y = h * 0.49, r = Math.min(w * 0.198, h * 0.29);
     const pos = ease(0.61, 0.91, p);
-    glow(ctx, x, y, r * 2.1, 'rgba(254,211,146,0.6)', 'rgba(189,100,66,0)');
+    glow(ctx, x, y, r * 2.1, 'rgba(215,215,215,0.6)', 'rgba(116,116,116,0)');
     for (let i = 0; i < 110; i++) {
       const a = i * TAU / 110;
       const length = r * (0.075 + 0.14 * Math.pow(Math.sin(i * 3.79) * 0.5 + 0.5, 2));
       const dx = Math.cos(a), dy = Math.sin(a);
       line(ctx, [[x + dx * r, y + dy * r], [x + dx * (r + length), y + dy * (r + length)]],
-        'rgba(246,185,128,.25)', 0.8);
+        'rgba(194,194,194,.25)', 0.8);
     }
-    drawBody(ctx, images.sun, x, y, r, '#fff1d3', '#eab67c');
-    circle(ctx, x, y, r + 0.6, '#ffe4b6', 1.2);
+    drawBody(ctx, images.sun, x, y, r, '#fdfdfd', '#d0d0d0');
+    circle(ctx, x, y, r + 0.6, '#e6e6e6', 1.2);
     const offset = r * (1 - pos);
-    circle(ctx, x - offset * 1.14, y - offset * 0.14, r * 0.99, '#101317');
-    for (const sign of [-1, 1]) {
-      line(ctx, [[x + sign * r * 1.69, y], [x + sign * r * 1.90, y]], quietLine);
-    }
+    circle(ctx, x - offset * 1.14, y - offset * 0.14, r * 0.99, '#060606');
+    prismEdge(ctx, x, y, r + 0.6, -1.13, 0.82);
   });
 }
 
 function weight(ctx, x, y, size) {
   const fill = ctx.createLinearGradient(x - size, y, x + size, y + size);
-  fill.addColorStop(0, '#e9d7b3');
-  fill.addColorStop(0.53, '#c5ad87');
-  fill.addColorStop(1, '#8c7964');
-  circle(ctx, x, y - size * 1.08, size * 0.14, '#d0bb96', Math.max(1.5, size * 0.065));
+  fill.addColorStop(0, '#d8d8d8');
+  fill.addColorStop(0.53, '#afafaf');
+  fill.addColorStop(1, '#7c7c7c');
+  circle(ctx, x, y - size * 1.08, size * 0.14, '#bdbdbd', Math.max(1.5, size * 0.065));
   polygon(ctx, [[x - size * 0.28, y - size * 0.94], [x + size * 0.28, y - size * 0.94],
     [x + size * 0.51, y], [x - size * 0.51, y]], fill);
-  line(ctx, [[x - size * 0.51, y], [x + size * 0.51, y]], '#f7e3b9', 1);
+  line(ctx, [[x - size * 0.51, y], [x + size * 0.51, y]], '#e4e4e4', 1);
 }
 
 function balanceView(ctx, w, h, p, labels) {
@@ -215,25 +223,26 @@ function balanceView(ctx, w, h, p, labels) {
   const positions = [x - half, x + half];
   const weightSize = Math.min(pan * 0.70, (panY - cy) * 0.55);
   const pivot = Math.min(half * 0.055, 8);
-  line(ctx, [[x, cy], [x, floor]], '#8f806e', Math.max(2, pivot * 0.63));
+  line(ctx, [[x, cy], [x, floor]], '#828282', Math.max(2, pivot * 0.63));
   polygon(ctx, [[x - pan * 0.33, floor - 4], [x + pan * 0.33, floor - 4],
-    [x + pan * 0.7, floor + 1], [x - pan * 0.7, floor + 1]], '#a4927c');
+    [x + pan * 0.7, floor + 1], [x - pan * 0.7, floor + 1]], '#949494');
 
   polygon(ctx, [[positions[0], cy], [x - pivot * 2, cy - 1.7], [x, cy - pivot * 0.74],
     [x + pivot * 2, cy - 1.7], [positions[1], cy], [positions[1], cy + 1.7],
-    [x, cy + pivot * 0.75], [positions[0], cy + 1.7]], brass);
-  circle(ctx, x, cy, pivot, '#1c1b1c');
-  circle(ctx, x, cy, pivot, brass, 1.2);
+    [x, cy + pivot * 0.75], [positions[0], cy + 1.7]], silver);
+  circle(ctx, x, cy, pivot, '#131313');
+  circle(ctx, x, cy, pivot, silver, 1.2);
   circle(ctx, x, cy, pivot * 0.29, accent);
+  prismEdge(ctx, x, cy, pivot, -1.42, 1.28);
   for (const pos of positions) {
-    circle(ctx, pos, cy, 2.2, brass);
-    line(ctx, [[pos, cy + 2], [pos - pan, panY], [pos + pan, panY], [pos, cy + 2]], '#bdb4a5', 1.1);
+    circle(ctx, pos, cy, 2.2, silver);
+    line(ctx, [[pos, cy + 2], [pos - pan, panY], [pos + pan, panY], [pos, cy + 2]], '#b5b5b5', 1.1);
     ctx.beginPath();
     ctx.moveTo(pos - pan, panY);
     ctx.lineTo(pos + pan, panY);
     ctx.quadraticCurveTo(pos + pan * 0.5, panY + pan * 0.28, pos, panY + pan * 0.25);
     ctx.quadraticCurveTo(pos - pan * 0.5, panY + pan * 0.28, pos - pan, panY);
-    ctx.fillStyle = '#ad9b83';
+    ctx.fillStyle = '#9d9d9d';
     ctx.fill();
     weight(ctx, pos, panY - (1 - ease(0, 0.33, p)) * weightSize * 0.73 - 1.2, weightSize);
   }
@@ -262,22 +271,25 @@ function sequenceView(ctx, w, h, p, labels) {
   const r = clamp(Math.min(w, h) * 0.047, 6, 13);
   const end = [x + dx * (n - 1), y + dy * (n - 1)];
   line(ctx, [[x, y], end], quietLine, 1.3);
-  line(ctx, [[x, y], [x + (end[0] - x) * p, y + (end[1] - y) * p]], '#bf9876', 1.5);
+  line(ctx, [[x, y], [x + (end[0] - x) * p, y + (end[1] - y) * p]], '#9e9e9e', 1.5);
   for (let i = 0; i < n; i++) {
     const nx = x + i * dx, ny = y + i * dy;
     if (i < n - 1) {
       const ax = nx + dx * 0.54, ay = ny + dy * 0.54;
       line(ctx, vertical ? [[ax - 3.5, ay - 3], [ax, ay + 1], [ax + 3.5, ay - 3]]
-        : [[ax - 3, ay - 3.5], [ax + 1, ay], [ax - 3, ay + 3.5]], '#968371', 1.15);
+        : [[ax - 3, ay - 3.5], [ax + 1, ay], [ax - 3, ay + 3.5]], '#868686', 1.15);
     }
-    circle(ctx, nx, ny, r, '#171719');
-    circle(ctx, nx, ny, r, i <= active ? brass : '#756c61', 1.25);
-    circle(ctx, nx, ny, r * 0.39, i === active ? accent : i < active ? brass : '#49453f');
-    if (i === active) circle(ctx, nx, ny, r + 4, 'rgba(223,145,111,0.46)', 0.8);
+    circle(ctx, nx, ny, r, '#0c0c0c');
+    circle(ctx, nx, ny, r, i <= active ? silver : '#6d6d6d', 1.25);
+    circle(ctx, nx, ny, r * 0.39, i === active ? accent : i < active ? silver : '#454545');
+    if (i === active) {
+      circle(ctx, nx, ny, r + 3, quietLine, 0.8);
+      prismEdge(ctx, nx, ny, r + 1, -1.55, 1.05);
+    }
     const centerX = vertical ? w * 0.61 : clamp(nx, w * 0.125, w * 0.875);
     const labelWidth = vertical ? w * 0.66 : w * (n === 2 ? 0.36 : 0.92 / n);
     drawLabel(ctx, labels[i], centerX, vertical ? ny : ny + r + size * 1.73, labelWidth, size,
-      i <= active ? ink : '#c0b7a7');
+      i <= active ? ink : '#b8b8b8');
   }
 }
 
@@ -290,22 +302,23 @@ function compareView(ctx, w, h, p, labels) {
   line(ctx, [[positions[0] + r, y], [positions[1] - r, y]], quietLine);
   for (const sign of [-1, 1]) {
     const cx = positions[sign === -1 ? 0 : 1];
-    circle(ctx, cx, y, r, sign < 0 ? '#24201d' : '#1a2425');
-    circle(ctx, cx, y, r, sign < 0 ? '#c69e78' : '#91b0ae', 1.4);
-    circle(ctx, cx, y, r * (0.39 + ease(0, 0.35, p) * 0.12), sign < 0 ? '#cba280' : '#a2bab5', 1.2);
+    circle(ctx, cx, y, r, sign < 0 ? '#1b1b1b' : '#121212');
+    circle(ctx, cx, y, r, sign < 0 ? '#a4a4a4' : '#a9a9a9', 1.4);
+    circle(ctx, cx, y, r * (0.39 + ease(0, 0.35, p) * 0.12), sign < 0 ? '#a8a8a8' : '#b5b5b5', 1.2);
+    prismEdge(ctx, cx, y, r, sign < 0 ? -1.26 : 1.89);
     drawLabel(ctx, labels[sign < 0 ? 0 : 1], cx, y + r + Math.max(19, h * 0.077), w * 0.41,
       clamp(w * 0.038, 13, 23));
   }
   const mark = Math.min(r * 0.23, 7);
   for (const direction of [-1, 1]) {
     const yy = y + direction * 4;
-    line(ctx, [[x - mark, yy], [x + mark, yy]], '#bbab97', 1);
+    line(ctx, [[x - mark, yy], [x + mark, yy]], '#adadad', 1);
     line(ctx, [[x + direction * (mark - 3), yy - 2.6], [x + direction * mark, yy],
-      [x + direction * (mark - 3), yy + 2.6]], '#bbab97', 1);
+      [x + direction * (mark - 3), yy + 2.6]], '#adadad', 1);
   }
   if (labels[2]) {
     withOpacity(ctx, 0.5 + 0.5 * ease(0.3, 0.69, p), () => {
-      drawLabel(ctx, labels[2], x, h * 0.85, w * 0.85, clamp(w * 0.036, 13, 21), brass);
+      drawLabel(ctx, labels[2], x, h * 0.85, w * 0.85, clamp(w * 0.036, 13, 21), silver);
     });
   }
 }
@@ -314,11 +327,11 @@ function focusView(ctx, w, h, p, labels) {
   const main = labels[0] || '';
   const x = w / 2, y = h * (labels.length > 1 ? 0.405 : 0.5);
   const radius = Math.min(w * 0.20, h * (labels.length > 1 ? 0.265 : 0.34));
-  glow(ctx, x, y, radius * 1.78, 'rgba(185,99,67,0.20)', 'rgba(151,76,54,0)');
-  circle(ctx, x, y, radius, '#151618');
-  circle(ctx, x, y, radius, '#bf937b', 1.3);
-  circle(ctx, x, y, radius + 4 + (1 - ease(0, 0.46, p)) * 4, 'rgba(185,123,94,0.42)', 0.9);
-  ticks(ctx, x, y, radius + 8, 48, quietLine, 3);
+  glow(ctx, x, y, radius * 1.78, 'rgba(115,115,115,0.20)', 'rgba(90,90,90,0)');
+  circle(ctx, x, y, radius, '#0b0b0b');
+  circle(ctx, x, y, radius, '#9b9b9b', 1.3);
+  circle(ctx, x, y, radius + 4 + (1 - ease(0, 0.46, p)) * 4, 'rgba(134,134,134,0.42)', 0.9);
+  prismEdge(ctx, x, y, radius, -1.17);
   if (main) {
     const font = clamp(Math.min(w * 0.043, radius * 0.38), 11.5, 29);
     const fits = main.length <= 8;
@@ -327,13 +340,13 @@ function focusView(ctx, w, h, p, labels) {
     } else {
       // Longer terms sit across the diameter rather than being squeezed.
       const stripWidth = w * 0.78;
-      ctx.fillStyle = '#171719';
+      ctx.fillStyle = '#0c0c0c';
       ctx.fillRect(x - stripWidth / 2, y - font * 1.27, stripWidth, font * 2.54);
       drawLabel(ctx, main, x, y, stripWidth - 10, font, ink);
     }
   } else {
-    circle(ctx, x, y, radius * 0.30, '#e4d9c0');
-    circle(ctx, x, y, radius * 0.47, '#937263', 1);
+    circle(ctx, x, y, radius * 0.30, '#efefef');
+    circle(ctx, x, y, radius * 0.47, '#787878', 1);
   }
   const support = labels.slice(1, 4);
   const gap = w * 0.9 / Math.max(1, support.length);
@@ -341,7 +354,7 @@ function focusView(ctx, w, h, p, labels) {
     const cx = w * 0.05 + gap * (i + 0.5);
     const bottom = h * 0.82;
     line(ctx, [[x, y + radius + 12], [x, bottom - 26], [cx, bottom - 26], [cx, bottom - 19]], quietLine);
-    drawLabel(ctx, support[i], cx, bottom, gap * 0.90, clamp(w * 0.029, 12, 17), '#d4c6b4');
+    drawLabel(ctx, support[i], cx, bottom, gap * 0.90, clamp(w * 0.029, 12, 17), '#c8c8c8');
   }
 }
 

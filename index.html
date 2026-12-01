@@ -3,30 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#111114">
+  <meta name="theme-color" content="#000000">
   <title>대현자</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body data-view="idle" data-state="off">
-  <main class="room">
-    <header class="top">
-      <div class="brand"><span class="seal" aria-hidden="true">賢</span><span>대현자</span></div>
-      <div class="tools"><span class="voice-type">AI 합성 음성</span><span class="status"><i aria-hidden="true"></i><span id="status" role="status">대기 중</span></span><button type="button" id="mute" aria-pressed="false">음성 끄기</button></div>
-    </header>
-    <section class="theatre" aria-label="대현자 응답">
-      <div class="field">
-        <div class="registration" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-        <div class="question-line"><p id="question"></p></div>
-        <div class="projection"><canvas id="orb" aria-hidden="true"></canvas><canvas id="stage" hidden aria-hidden="true"></canvas></div>
-        <div class="invocation"><h1 id="heroTitle">“대현자”라고 불러주세요</h1><p id="heroHint">처음 한 번 마이크를 허용하면 목소리로 질문할 수 있습니다.</p></div>
-        <div id="result" class="result" aria-live="polite" aria-atomic="true"><strong id="mark" aria-hidden="true">解</strong><p id="subtitle"></p></div>
-      </div>
-      <div class="actions"><button type="button" id="micEnable" aria-pressed="false">마이크 사용 허용</button><button type="button" id="stopSpeech" hidden>음성 중지</button></div>
-    </section>
-    <div class="entry">
-      <form id="form" aria-label="텍스트 질문"><label class="sr-only" for="input">대현자에게 질문하기</label><input id="input" autocomplete="off" maxlength="2000" enterkeyhint="send" placeholder="또는 여기에 질문하세요"><button id="send" type="submit" aria-label="질문 보내기">질문하기</button></form>
-      <div id="examples" aria-label="바로 들을 수 있는 예시 질문"></div>
-      <p id="feedback" role="status"></p>
+  <main aria-label="대현자">
+    <p class="sr-only" id="guide">결정체를 누르면 마이크를 켤 수 있습니다. “대현자”라고 부른 뒤 질문하세요. 키보드에서 슬래시를 누르면 글로 질문할 수 있습니다. 답변은 일본어 AI 합성 음성과 한국어 자막으로 재생됩니다.</p>
+    <button id="sage" type="button" aria-label="대현자 마이크 켜기" aria-describedby="guide">
+      <canvas id="orb" aria-hidden="true"></canvas>
+      <canvas id="stage" hidden aria-hidden="true"></canvas>
+      <span id="mark" aria-hidden="true"></span>
+      <span id="subtitle" aria-live="polite" aria-atomic="true"></span>
+    </button>
+    <div class="prompt">
+      <p id="feedback" aria-live="polite" aria-atomic="true"></p>
+      <form id="form" hidden>
+        <input id="input" aria-label="대현자에게 질문하기" placeholder="질문을 입력하세요" autocomplete="off" maxlength="2000" enterkeyhint="send">
+      </form>
     </div>
   </main>
   <script type="module" src="/app.js"></script>
