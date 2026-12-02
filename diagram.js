@@ -1,3 +1,5 @@
+import { buildNodeSymbol } from './semantic-symbol.js';
+
 const svgNamespace = 'http://www.w3.org/2000/svg';
 let nextDiagramId = 0;
 const artwork = {
@@ -48,15 +50,34 @@ function validScene(scene) {
 
 // Fan a shared cause or consequence toward its leaves. For a cycle or a
 // four-node graph prefer the arrangement with the shortest actual links.
-function layout(nodes, edges) {
-  if (nodes.length === 2) return [[160, 200], [560, 200]];
+function layout(nodes, edges, compact) {
+  if (nodes.length === 2) return compact ? [[200, 134], [200, 404]] : [[160, 200], [560, 200]];
   const hub = nodes.findIndex((_, index) => edges.length === nodes.length - 1 &&
     edges.every(edge => edge.from === index || edge.to === index));
+  if (compact && nodes.length === 3) {
+    if (hub < 0) return [[200, 102], [299, 371], [101, 371]];
+    const outgoing = edges.every(edge => edge.from === hub || !edge.directed);
+    const incoming = edges.every(edge => edge.to === hub || !edge.directed);
+    if (outgoing || incoming) {
+      const leaves = [95, 305];
+      return nodes.map((_, i) => i === hub ? [200, outgoing ? 126 : 406] : [leaves.shift(), outgoing ? 406 : 126]);
+    }
+    const positions = [[200, 78], [200, 464]];
+    return nodes.map((_, i) => i === hub ? [200, 271] : positions.shift());
+  }
   if (hub >= 0 && edges.every(edge => edge.from === hub || !edge.directed)) {
+    if (compact) {
+      const rows = [80, 272, 464];
+      return nodes.map((_, i) => i === hub ? [92, 272] : [302, rows.shift()]);
+    }
     const leaves = nodes.length === 3 ? [110, 290] : [68, 200, 332];
     return nodes.map((_, index) => index === hub ? [150, 200] : [550, leaves.shift()]);
   }
   if (hub >= 0 && edges.every(edge => edge.to === hub || !edge.directed)) {
+    if (compact) {
+      const rows = [80, 272, 464];
+      return nodes.map((_, i) => i === hub ? [308, 272] : [98, rows.shift()]);
+    }
     const leaves = nodes.length === 3 ? [110, 290] : [68, 200, 332];
     return nodes.map((_, index) => index === hub ? [570, 200] : [170, leaves.shift()]);
   }
@@ -65,7 +86,8 @@ function layout(nodes, edges) {
     const leaves = [[116, 200], [604, 200]];
     return nodes.map((_, index) => index === hub ? [360, 200] : leaves.shift());
   }
-  const corners = [[162, 86], [558, 86], [558, 314], [162, 314]];
+  const corners = compact ? [[96, 116], [96, 423], [304, 423], [304, 116]] :
+    [[162, 86], [558, 86], [558, 314], [162, 314]];
   const arrangements = [[0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3]];
   function cost(order) {
     return edges.reduce((total, edge) => {
@@ -106,31 +128,39 @@ function nodeText(group, node) {
   });
 }
 
-function edgeArt(group, edge, positions, nodes, reverseLink, materials) {
+function edgeArt(group, edge, positions, nodes, reverseLink, materials, compact) {
   const [sourceX, sourceY] = positions[edge.from];
   const [targetX, targetY] = positions[edge.to];
   const distance = Math.hypot(targetX - sourceX, targetY - sourceY);
   const dx = (targetX - sourceX) / distance, dy = (targetY - sourceY) / distance;
-  const sourceRadius = boundary(nodes[edge.from].shape, dx, dy) + 6;
-  const targetRadius = boundary(nodes[edge.to].shape, dx, dy) + 6;
+  const scale = compact ? .83 : 1;
+  const sourceRadius = scale * boundary(nodes[edge.from].shape, dx, dy) + 6;
+  const targetRadius = scale * boundary(nodes[edge.to].shape, dx, dy) + 6;
   const x1 = sourceX + dx * sourceRadius, y1 = sourceY + dy * sourceRadius;
   const x2 = targetX - dx * targetRadius, y2 = targetY - dy * targetRadius;
   const bend = reverseLink ? 46 : 0;
   const cx = (x1 + x2) / 2 - bend * dy, cy = (y1 + y2) / 2 + bend * dx;
-  const trail = svg(group, 'path', { d: 'M ' + x1 + ' ' + y1 + ' Q ' + cx + ' ' + cy + ' ' + x2 + ' ' + y2,
+  const path = 'M ' + x1 + ' ' + y1 + ' Q ' + cx + ' ' + cy + ' ' + x2 + ' ' + y2;
+  const trail = svg(group, 'path', { d: path,
     fill: 'none', stroke: '#a7a9b0', 'stroke-width': 1.65,
     pathLength: 1, 'stroke-dasharray': 1 });
-  const glint = svg(group, 'g', { opacity: 0 });
+  const glint = svg(group, 'g', { opacity: 0, 'data-tracer': '' });
   svg(glint, 'circle', { r: 10, fill: materials.light });
   svg(glint, 'circle', { r: 1.7, fill: '#fff5e0' });
-  function revealTrail(fraction, reduced) {
+  function revealTrail(fraction, reduced, beat) {
     trail.setAttribute('stroke-dashoffset', String(1 - fraction));
-    // The glint leads the growing connection, including a curved return edge.
-    const s = 1 - fraction;
-    const x = s * s * x1 + 2 * s * fraction * cx + fraction * fraction * x2;
-    const y = s * s * y1 + 2 * s * fraction * cy + fraction * fraction * y2;
+    const traced = beat?.action === 'trace' && beat.from === edge.from && beat.to === edge.to;
+    const paired = beat?.action === 'compare' && ((beat.from === edge.from && beat.to === edge.to) ||
+      (beat.from === edge.to && beat.to === edge.from));
+    trail.setAttribute('stroke', traced || paired ? '#efcf9b' : '#a7a9b0');
+    trail.setAttribute('stroke-width', traced || paired ? 2.8 : 1.65);
+    // Replay only the named connection, even if it was first drawn in an earlier cue.
+    const at = traced ? beat.travel : fraction;
+    const s = 1 - at;
+    const x = s * s * x1 + 2 * s * at * cx + at * at * x2;
+    const y = s * s * y1 + 2 * s * at * cy + at * at * y2;
     glint.setAttribute('transform', 'translate(' + x + ' ' + y + ')');
-    glint.setAttribute('opacity', String(reduced ? 0 : Math.sin(Math.PI * fraction)));
+    glint.setAttribute('opacity', String(reduced || (beat && !traced) || at >= 1 ? 0 : Math.sin(Math.PI * at)));
   }
   const annotation = svg(group, 'g');
   if (edge.directed) {
@@ -144,11 +174,18 @@ function edgeArt(group, edge, positions, nodes, reverseLink, materials) {
   }
   if (edge.label) {
     const vertical = Math.abs(dx) < 0.40;
-    const nearRight = cx > 360;
-    const x = (x1 + 2 * cx + x2) / 4 + (vertical ? (nearRight ? -10 : 10) : 0);
-    const y = (y1 + 2 * cy + y2) / 4 - (vertical ? 0 : 9);
-    const label = svg(annotation, 'text', { x, y, fill: '#c9cbd3', 'font-size': 17,
-      'text-anchor': vertical ? (nearRight ? 'end' : 'start') : 'middle', stroke: '#030303', 'stroke-width': 5,
+    const nearRight = cx > (compact ? 200 : 360);
+    const font = compact ? 16 : 17;
+    const halfLabel = textUnits(edge.label) * font / 2 + 6;
+    const middle = (x1 + 2 * cx + x2) / 4;
+    const availableWidth = compact ? 400 : 720;
+    const x = Math.min(availableWidth - halfLabel, Math.max(halfLabel,
+      middle + (vertical ? (nearRight ? -1 : 1) * (halfLabel + 7) : 0)));
+    const gap = Math.hypot(x2 - x1, y2 - y1);
+    const lift = compact && !vertical && gap < 2 * halfLabel ? 60 : 10;
+    const y = (y1 + 2 * cy + y2) / 4 - (vertical ? 0 : lift);
+    const label = svg(annotation, 'text', { x, y, fill: '#c9cbd3', 'font-size': font,
+      'text-anchor': 'middle', stroke: '#030303', 'stroke-width': 5,
       'paint-order': 'stroke', 'stroke-linejoin': 'round' });
     label.textContent = edge.label;
   }
@@ -163,10 +200,14 @@ function progressAt(t, start, duration, reduced) {
 
 // The caller maps the current body cue and its local playback fraction to
 // 0..1. All SVG tags, paths, coordinates, and attributes come from this file.
-export function buildDiagram(rootG, scene) {
+export function buildDiagram(rootG, scene, compact = false) {
   if (!validScene(scene)) return null;
   const { nodes, edges, cueCount } = scene;
-  const positions = layout(nodes, edges);
+  const positions = layout(nodes, edges, compact);
+  // Leave the upper-left opening mark clear on landscape screens.
+  if (!compact && positions.some(([x, y]) => x < 200 && y < 150)) {
+    positions.forEach(point => { point[0] = 48 + point[0] * .93; });
+  }
   const layer = svg(rootG, 'g');
   const materials = opticalMaterials(layer);
   const edgeLayer = svg(layer, 'g');
@@ -174,26 +215,41 @@ export function buildDiagram(rootG, scene) {
   const nodeStarts = nodes.map(node => node.cue + 0.07 * rowsInCue[node.cue]++);
   const nodeArt = nodes.map((node, i) => {
     const [x, y] = positions[i];
-    const group = svg(layer, 'g', { transform: 'translate(' + x + ' ' + y + ')' });
+    const group = svg(layer, 'g', { 'data-node': i,
+      transform: 'translate(' + x + ' ' + y + ')' + (compact ? ' scale(.83)' : '') });
     const shape = artwork[node.shape];
     svg(group, shape.tag, { ...shape.attrs, fill: materials.glass, stroke: materials.rim, 'stroke-width': 1.8 });
     svg(group, shape.tag, { ...shape.attrs, transform: 'scale(.94)', fill: 'none', stroke: materials.rim, 'stroke-width': .55, opacity: .55 });
-    nodeText(group, node);
-    return group;
+    const emphasis = svg(group, shape.tag, { ...shape.attrs, transform: 'scale(1.06)', fill: 'none',
+      'data-emphasis': '', stroke: '#f1d7a8', 'stroke-width': 2.5, opacity: 0, pathLength: 1, 'stroke-dasharray': 1 });
+    const icon = svg(group, 'g', { transform: 'translate(0 ' + (node.shape === 'rect' ? -24 : -32) + ')' });
+    const paintSymbol = buildNodeSymbol(icon, node.symbol);
+    const text = paintSymbol ? svg(group, 'g', { transform: 'translate(0 10)' }) : group;
+    nodeText(text, node);
+    return { group, emphasis, paintSymbol };
   });
   const connections = edges.map(edge => {
     const reverseLink = edges.some(other => other.from === edge.to && other.to === edge.from);
-    return { ...edgeArt(edgeLayer, edge, positions, nodes, reverseLink, materials),
+    const group = svg(edgeLayer, 'g', { 'data-edge': edge.from + '-' + edge.to });
+    return { ...edgeArt(group, edge, positions, nodes, reverseLink, materials, compact), edge,
       start: Math.max(nodeStarts[edge.from], nodeStarts[edge.to]) + 0.16 };
   });
-  function paint(progress, reduced = false) {
-    const t = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 0)) * cueCount;
-    nodeArt.forEach((group, index) => {
-      group.setAttribute('opacity', String(progressAt(t, nodeStarts[index], 0.24, reduced)));
+  function paint(progress, reduced = false, beat = null) {
+    // Device speech can hold a finished line for a moment before starting the next.
+    const t = reduced && beat ? beat.cue :
+      Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 0)) * cueCount;
+    nodeArt.forEach(({ group, emphasis, paintSymbol }, index) => {
+      const start = reduced ? nodes[index].cue : nodeStarts[index];
+      const strength = beat?.strength(index) || 0;
+      group.setAttribute('opacity', String(progressAt(t, start, 0.24, reduced) * (beat ? .76 + .24 * strength : 1)));
+      emphasis.setAttribute('opacity', String(strength));
+      if (beat) emphasis.setAttribute('stroke-dashoffset', String(reduced ? 0 : 1 - progressAt(beat.fraction, 0, .32, false)));
+      if (paintSymbol) paintSymbol(beat && (index === beat.from || index === beat.to) ? beat.fraction : 0, reduced);
     });
-    for (const { revealTrail, annotation, start } of connections) {
-      const reveal = progressAt(t, start, 0.36, reduced);
-      revealTrail(reveal, reduced);
+    for (const { revealTrail, annotation, start, edge } of connections) {
+      const ready = reduced ? Math.max(nodes[edge.from].cue, nodes[edge.to].cue) : start;
+      const reveal = progressAt(t, ready, 0.36, reduced);
+      revealTrail(reveal, reduced, beat);
       annotation.setAttribute('opacity', String(progressAt(reveal, 0.64, 0.36, reduced)));
     }
   }

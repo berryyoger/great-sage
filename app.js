@@ -246,10 +246,10 @@ function paintCue(index, progress, withinCue, caption) {
     measureCaption();
   }
   showCaptionPage(withinCue);
-  // Cue zero is the answer marker. Diagram nodes refer to the spoken body cues.
+  // General-answer motion follows the spoken body cues after the opening marker.
   const bodyCues = Math.max(1, turn.report.cues.length - 1);
   const bodyProgress = index === 0 ? 0 : Math.max(0, (index - 1 + withinCue) / bodyCues);
-  stage.show(turn.report.scene, progress, bodyProgress);
+  stage.show(turn.report.scene, progress, bodyProgress, index - 1);
 }
 
 const player = createPlayer({
@@ -316,7 +316,8 @@ function localClock(question) {
   const fmt = locale => new Intl.DateTimeFormat(locale, { timeZone: 'Asia/Seoul', hour: 'numeric', minute: '2-digit' }).format(now);
   const time = fmt('ko-KR').replace(/(\d+):(\d+)/u, (_, h, m) => h + '시 ' + Number(m) + '분');
   const spoken = '현재 한국 시각은 ' + time + '입니다.';
-  return { kind: 'answer', headline: time, spoken, details: [], scene: { type: 'focus', labels: [time] },
+  return { kind: 'answer', headline: time, spoken, details: [],
+    scene: { type: 'focus', labels: [time], cueCount: 1, beats: [{ action: 'focus', from: 0, to: 0 }] },
     cues: [{ ja: '解。', ko: '해.' }, { ja: '現在の韓国の時刻は' + fmt('ja-JP') + 'です。', ko: spoken }] };
 }
 

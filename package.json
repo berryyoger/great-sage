@@ -6,7 +6,8 @@
     "dev": "node serve.mjs",
     "build": "node build.mjs",
     "qa": "node studio/authoring/qa-playback.cjs",
-    "qa:input": "node studio/authoring/qa-input.cjs"
+    "qa:input": "node studio/authoring/qa-input.cjs",
+    "qa:motion": "node studio/authoring/qa-motion.cjs"
   },
   "engines": {
     "node": ">=22"

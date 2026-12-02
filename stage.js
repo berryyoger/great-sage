@@ -22,10 +22,40 @@ function labelsFor(scene) {
 }
 
 function sceneKey(scene) {
-  const fields = [scene?.type, labelsFor(scene)];
-  if (scene?.type === 'diagram') fields.push(scene.cueCount, scene.nodes, scene.edges);
+  const fields = [scene?.type, labelsFor(scene), scene?.cueCount, scene?.beats];
+  if (scene?.type === 'diagram') fields.push(scene.nodes, scene.edges);
   try { return JSON.stringify(fields); }
   catch { return null; }
+}
+
+// Body progress follows the active subtitle, including when audio is paused
+// or replayed. Sampling the motion at a time also makes seeking reversible.
+function sampleBeat(beats, progress, reduced, bodyCue) {
+  const time = progress * beats.length;
+  const cue = Number.isInteger(bodyCue) && bodyCue >= 0 && bodyCue < beats.length ? bodyCue :
+    Math.min(beats.length - 1, Math.floor(time));
+  const { action, from, to } = beats[cue];
+  const fraction = clamp(time - cue);
+  const travel = reduced ? 1 : smooth((fraction - .12) / .72);
+  const entry = reduced ? 1 : .55 + .45 * smooth(fraction / .27);
+  function strength(index) {
+    if (action === 'trace' && !reduced) {
+      if (index === from) return 1 - .85 * travel;
+      if (index === to) return .15 + .85 * travel;
+    }
+    return index === from || index === to ? entry : 0;
+  }
+  return { cue, action, from, to, fraction, travel, strength };
+}
+
+function usableBeats(scene) {
+  const beats = scene?.beats;
+  const count = scene?.type === 'diagram' ? scene.nodes?.length : labelsFor(scene).length;
+  const index = value => Number.isInteger(value) && value >= 0 && value < count;
+  return Array.isArray(beats) && Number.isInteger(scene.cueCount) && scene.cueCount >= 1 &&
+    scene.cueCount <= 5 && beats.length === scene.cueCount &&
+    beats.every(beat => beat && ['focus', 'trace', 'compare'].includes(beat.action) &&
+      index(beat.from) && index(beat.to)) ? beats : null;
 }
 
 function label(parent, value, x, y, width, font, options = {}) {
@@ -90,30 +120,42 @@ function buildFocus(root, labels, compact) {
   const width = compact ? 400 : 720;
   const centerY = compact ? 180 : 200;
   const cardWidth = width * (compact ? .82 : .66);
-  const card = append(root, 'g', { 'data-scene': 'focus' });
+  const card = append(root, 'g');
   const border = append(card, 'rect', {
     x: -cardWidth / 2, y: 0, width: cardWidth, fill: '#0c0b10',
     stroke: '#d2cad2', 'stroke-width': .8,
   });
   const content = append(card, 'g');
+  const accents = [];
   let cursor = 18;
   for (const [index, name] of labels.entries()) {
     const primary = index === 0;
     const font = primary ? (compact ? 22 : 30) : (compact ? 14 : 18);
-    const group = append(content, 'g');
+    const group = append(content, 'g', { 'data-node': index });
     const rows = label(group, name, 0, 0, cardWidth - 32, font, {
       rows: primary ? 3 : 2,
       family: '"Noto Serif CJK KR","Batang","Yu Mincho",serif',
       color: primary ? '#f0ece9' : '#c3bcc2', weight: primary ? 550 : 400,
     });
     const height = rows * font * 1.25;
+    const accent = append(group, 'path', {
+      d: 'M-27 ' + (height / 2 + 1) + 'h54', stroke: '#e3cda4', 'stroke-width': 1.4,
+      'data-emphasis': '', opacity: 0, pathLength: 1, 'stroke-dasharray': 1,
+    });
+    accents.push(accent);
     group.setAttribute('transform', 'translate(0 ' + (cursor + height / 2) + ')');
     cursor += height + 8;
   }
   const cardHeight = cursor + 10;
   border.setAttribute('height', cardHeight);
   card.setAttribute('transform', 'translate(' + width / 2 + ' ' + (centerY - cardHeight / 2) + ')');
-  return (p, reduced) => content.setAttribute('opacity', String(reduced ? 1 : smooth(.52 + 7 * p)));
+  return (p, reduced, beat) => {
+    content.setAttribute('opacity', String(reduced ? 1 : smooth(.52 + 7 * p)));
+    if (beat) accents.forEach((accent, i) => {
+      accent.setAttribute('opacity', String(beat.strength(i)));
+      accent.setAttribute('stroke-dashoffset', String(reduced ? 0 : 1 - smooth(beat.fraction / .36)));
+    });
+  };
 }
 
 function buildCompare(root, labels, compact) {
@@ -121,19 +163,35 @@ function buildCompare(root, labels, compact) {
   const cx = width / 2;
   // Both alternatives use the same scale. The divided diamond and divided
   // circle distinguish the subjects without implying a numerical ranking.
-  const left = diamond(root, width * .255, cy, r);
+  const leftGroup = append(root, 'g', { 'data-node': 0 });
+  const left = diamond(leftGroup, width * .255, cy, r);
   const rightX = width * .745;
-  append(root, 'circle', { cx: rightX, cy, r, fill: '#080808', stroke: mid, 'stroke-width': 1.55 });
-  const right = append(root, 'path', { d: 'M' + rightX + ' ' + (cy - r) + 'a' + r + ' ' + r + ' 0 0 1 0 ' + 2 * r + 'Z', fill: ink });
+  const rightGroup = append(root, 'g', { 'data-node': 1 });
+  append(rightGroup, 'circle', { cx: rightX, cy, r, fill: '#080808', stroke: mid, 'stroke-width': 1.55 });
+  const right = append(rightGroup, 'path', { d: 'M' + rightX + ' ' + (cy - r) + 'a' + r + ' ' + r + ' 0 0 1 0 ' + 2 * r + 'Z', fill: ink });
   append(root, 'line', { x1: cx, x2: cx, y1: cy - .55 * r, y2: cy + .55 * r, stroke: line });
   const font = compact ? 20 : 25;
-  label(root, labels[0], width * .255, cy + r + 56, width * .43, font);
-  label(root, labels[1], rightX, cy + r + 56, width * .43, font);
+  const accents = [leftGroup, rightGroup].map((group, i) => {
+    const x = i ? rightX : width * .255;
+    label(group, labels[i], x, cy + r + 56, width * .43, font);
+    const half = r + 12;
+    return append(group, 'path', {
+      d: 'M' + (x - half) + ' ' + (cy + r + 6) + 'v9h' + 2 * half + 'v-9',
+      'data-emphasis': '', stroke: '#e3cda4', 'stroke-width': 1.8, fill: 'none', opacity: 0,
+      pathLength: 1, 'stroke-dasharray': 1,
+    });
+  });
   if (labels.length > 2) label(root, labels.slice(2).join(' · '), cx, compact ? 328 : 344, width * .84, compact ? 15 : 19, { color: mid, rows: 2 });
-  return (p, reduced) => {
+  return (p, reduced, beat) => {
     const t = reduced ? 1 : p;
-    left.setAttribute('opacity', String(.23 + .55 * smooth(t * 2.5)));
-    right.setAttribute('opacity', String(.2 + .58 * smooth((t - .18) * 2.7)));
+    [left, right].forEach((face, i) => {
+      const strength = beat ? beat.strength(i) : smooth((t - i * .18) * 2.5);
+      face.setAttribute('opacity', String(.23 + .55 * strength));
+      if (beat) {
+        accents[i].setAttribute('opacity', String(strength));
+        accents[i].setAttribute('stroke-dashoffset', String(reduced ? 0 : 1 - smooth(beat.fraction / .36)));
+      }
+    });
   };
 }
 
@@ -147,22 +205,47 @@ function buildSequence(root, labels, compact) {
   const activeLine = append(root, 'path', {
     d: lineData, stroke: ink, 'stroke-width': 2, fill: 'none', pathLength: 1, 'stroke-dasharray': '1 1',
   });
+  const links = [];
+  const emphases = [];
   const faces = labels.map((name, i) => {
     const x = first.x + i * dx, y = first.y + i * dy;
     if (i < count - 1) {
+      const link = append(root, 'g', { 'data-edge': i + '-' + (i + 1) });
       const ax = x + dx * .54, ay = y + dy * .54;
-      append(root, 'path', { d: compact ? 'M-4 -3l4 4 4-4' : 'M-3 -4l4 4-4 4',
+      const mark = compact ? 'M-4 -3l4 4 4-4' : 'M-3 -4l4 4-4 4';
+      append(link, 'path', { d: mark,
         transform: 'translate(' + ax + ' ' + ay + ')', stroke: mid, fill: 'none', 'stroke-width': 1.3 });
+      const tracer = append(link, 'path', { d: mark, 'data-tracer': '', opacity: 0,
+        stroke: '#ffe5b8', fill: 'none', 'stroke-width': 3 });
+      links.push({ tracer, x, y });
     }
-    const face = diamond(root, x, y, compact ? 11 : 16);
-    if (compact) label(root, name, x + 43, y, 279, 19, { anchor: 'start', rows: 2 });
-    else label(root, name, x, y + 67, Math.min(dx - 13, x * 1.83, (720 - x) * 1.83), 22);
+    const group = append(root, 'g', { 'data-node': i });
+    const radius = compact ? 11 : 16;
+    const face = diamond(group, x, y, radius);
+    const r = radius + 6;
+    emphases.push(append(group, 'path', { 'data-emphasis': '', d: 'M0 ' + -r + 'l' + r + ' ' + r + ' ' + -r + ' ' + r + ' ' + -r + ' ' + -r + 'Z',
+      transform: 'translate(' + x + ' ' + y + ')', fill: 'none', stroke: '#ead3a9', opacity: 0, 'stroke-width': 1.6 }));
+    if (compact) label(group, name, x + 43, y, 279, 19, { anchor: 'start', rows: 2 });
+    else label(group, name, x, y + 67, Math.min(dx - 13, x * 1.83, (720 - x) * 1.83), 22);
     return face;
   });
-  return (p, reduced) => {
+  return (p, reduced, beat) => {
     const t = reduced ? 1 : smooth(p);
-    activeLine.setAttribute('stroke-dashoffset', String(1 - t));
-    faces.forEach((face, i) => face.setAttribute('opacity', String(.17 + .73 * smooth(t * (count - 1) - i + 1))));
+    const current = beat ? (beat.from + (beat.to - beat.from) * beat.travel) / (count - 1) : t;
+    activeLine.setAttribute('stroke-dashoffset', String(1 - current));
+    faces.forEach((face, i) => {
+      const strength = beat ? beat.strength(i) : smooth(t * (count - 1) - i + 1);
+      face.setAttribute('opacity', String(.17 + .73 * strength));
+      if (beat) emphases[i].setAttribute('opacity', String(strength));
+    });
+    links.forEach(({ tracer, x, y }, i) => {
+      const active = beat?.action === 'trace' && beat.from === i && beat.to === i + 1 && !reduced;
+      tracer.setAttribute('opacity', String(active ? Math.sin(Math.PI * beat.travel) : 0));
+      if (active) {
+        const at = .13 + .74 * beat.travel;
+        tracer.setAttribute('transform', 'translate(' + (x + dx * at) + ' ' + (y + dy * at) + ')');
+      }
+    });
   };
 }
 
@@ -170,7 +253,7 @@ export function mountStage(svg) {
   const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
   svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
   svg.setAttribute('hidden', '');
-  let scene, key, tick = null, position = 0, bodyPosition = 0, compact = false, diagram = false;
+  let scene, key, group, beats, lastCue, bodyCue, tick = null, position = 0, bodyPosition = 0, compact = false;
   function needsCompact() {
     const { width, height } = svg.getBoundingClientRect();
     if (scene?.type === 'eclipse' || scene?.type === 'balance') {
@@ -179,24 +262,34 @@ export function mountStage(svg) {
     return width > 0 && width < 520;
   }
   function paint() {
-    if (tick) tick(diagram ? bodyPosition : position, preference.matches);
+    if (!tick) return;
+    const reduced = preference.matches;
+    const beat = beats ? sampleBeat(beats, bodyPosition, reduced, bodyCue) : null;
+    if (beat && lastCue !== beat.cue) {
+      for (const field of ['cue', 'action', 'from', 'to']) group.setAttribute('data-' + field, beat[field]);
+      lastCue = beat.cue;
+    }
+    tick(beats || scene?.type === 'diagram' ? bodyPosition : position, reduced, beat);
   }
   function build() {
     const type = scene?.type;
     let labels = labelsFor(scene);
-    const group = document.createElementNS(SVG, 'g');
+    group = document.createElementNS(SVG, 'g');
+    group.setAttribute('data-scene', type || 'focus');
     group.setAttribute('stroke-linecap', 'round');
     group.setAttribute('stroke-linejoin', 'round');
     svg.replaceChildren(group);
     compact = needsCompact();
     svg.setAttribute('viewBox', '0 0 720 400');
-    diagram = false;
+    beats = usableBeats(scene);
+    svg.toggleAttribute('data-storyboard', Boolean(beats));
+    lastCue = -1;
     tick = null;
     if (type === 'diagram') {
-      try { tick = buildDiagram(group, scene); }
+      if (compact) svg.setAttribute('viewBox', '0 0 400 544');
+      try { tick = buildDiagram(group, scene, compact); }
       catch { /* Malformed scene data falls back to a single concept. */ }
-      diagram = typeof tick === 'function';
-      if (diagram) return;
+      if (typeof tick === 'function') return;
       group.replaceChildren();
       if (Array.isArray(scene.nodes) && !labels.length) labels = labelsFor({ labels: scene.nodes.map(node => node?.label) });
     }
@@ -214,7 +307,7 @@ export function mountStage(svg) {
     }
   }
   const observer = new ResizeObserver(() => {
-    if (tick && !diagram && needsCompact() !== compact) {
+    if (tick && needsCompact() !== compact) {
       build();
       paint();
     }
@@ -226,12 +319,15 @@ export function mountStage(svg) {
     svg.replaceChildren();
     scene = undefined;
     key = undefined;
+    beats = null;
+    svg.removeAttribute('data-storyboard');
     tick = null;
   }
   return {
-    show(next, nextPosition = 0, nextBodyPosition = nextPosition) {
+    show(next, nextPosition = 0, nextBodyPosition = nextPosition, nextBodyCue) {
       position = clamp(nextPosition);
       bodyPosition = clamp(nextBodyPosition);
+      bodyCue = nextBodyCue;
       svg.removeAttribute('hidden');
       if (!tick || scene !== next) {
         const nextKey = sceneKey(next);

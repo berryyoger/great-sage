@@ -64,12 +64,13 @@ voice/의 WAV 다섯 개는 프로젝트에서 [Supertonic 3](https://huggingfac
 
 프로젝트 루트에서 로컬 서버를 실행한다. `npm run qa:input`은 1280×720과 390×844 화면에서 전송 버튼·한글 조합 입력·Enter, 음성 질문 접수, 마이크 거부 후 초안 복구를 확인한다. 이 검사는 한국어 인식 결과를 모의 입력하므로 실제 마이크나 API 키 없이 실행할 수 있다. 로컬 받아쓰기는 프로젝트 루트에서 `python local-transcription/setup.py`를 실행해 설치한다.
 
-`npm run qa`는 1440×900과 390×844에서 일식 답변의 구절별 출력 레벨, 자막 글자 경계, 장면 변화와 초기 화면 복귀를 확인한다. 포트가 다르면 각 명령 끝에 `-- http://127.0.0.1:3100/`을 붙인다. 두 검사 모두 Playwright와 Chrome을 사용한다. 이 데스크톱의 PowerShell에서는 아래처럼 번들 Playwright를 지정한다. 다른 Chromium을 사용하려면 `CHROMIUM_PATH`에 실행 파일 경로를 지정한다.
+`npm run qa`는 1440×900과 390×844에서 일식 답변의 구절별 출력 레벨, 자막 글자 경계, 장면 변화와 초기 화면 복귀를 확인한다. `npm run qa:motion`은 고정한 일반 질문 응답과 음성 클립을 재생해 자막과 대상 강조, 연결선의 이동, 동작 줄이기 설정, 문장 사이의 쉼을 검사한다. 포트가 다르면 각 명령 끝에 `-- http://127.0.0.1:3100/`을 붙인다. 세 검사 모두 Playwright와 Chrome을 사용한다. 이 데스크톱의 PowerShell에서는 아래처럼 번들 Playwright를 지정한다. 다른 Chromium을 사용하려면 `CHROMIUM_PATH`에 실행 파일 경로를 지정한다.
 
 ```powershell
 $env:NODE_PATH = Join-Path $env:USERPROFILE '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules'
 npm run qa:input
 npm run qa
+npm run qa:motion
 ```
 
 ## 일본어 구절 속도와 잔향 다시 만들기
