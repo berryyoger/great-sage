@@ -4,8 +4,9 @@ const CAPTION_HOLD = 0.50;
 const LOCAL_AUDIO_TIMEOUT = 8000;
 const SPEECH_AUDIO_TIMEOUT = 15000;
 const MARKER_PAUSE = 0.70;
-// Only the two recorded F1 markers share this take (~189 Hz before adjustment).
+// The stock F1 take is shared by the preset masters and the standalone reply marker.
 const RECORDED_MARKER_RATE = 2 ** (2 / 12);
+const recordedOpening = { start: 0.065, end: 0.348 };
 
 function pauseAfter(cue, index) {
   return index === 0 && /^\s*(解|答|かい)[。．.！!?？\s]*$/u.test(cue.ja) ? MARKER_PAUSE : 0.20;
@@ -44,23 +45,36 @@ function recordedPlan(starts, duration, markerEnd, buffer = null) {
   };
 }
 
-// Measure the onset in each synthesized clip so the caption follows the voice,
-// including clips with encoder padding or silence from the speech model.
-function speechSpan(buffer) {
-  const samples = buffer.getChannelData(0);
+// Measure direct speech before the room. One gain per line preserves its accent
+// and release while bringing independently synthesized clauses to preset level.
+function measureSpeech(buffer) {
+  const left = buffer.getChannelData(0);
+  const right = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : left;
   const width = Math.max(1, Math.round(buffer.sampleRate * 0.008));
+  const powers = [];
+  let peak = 0, loudest = 0;
   let first = -1;
   let last = 0;
-  for (let i = 0; i < samples.length; i += width) {
+  for (let i = 0; i < left.length; i += width) {
     let energy = 0;
-    const end = Math.min(i + width, samples.length);
-    for (let k = i; k < end; k++) energy += samples[k] * samples[k];
-    if (energy / (end - i) < 0.0018 ** 2) continue;
+    const end = Math.min(i + width, left.length);
+    for (let k = i; k < end; k++) {
+      const sample = (left[k] + right[k]) / 2;
+      energy += sample * sample;
+      peak = Math.max(peak, Math.abs(sample));
+    }
+    const power = energy / (end - i);
+    if (power < 0.0018 ** 2) continue;
+    powers.push(power);
+    loudest = Math.max(loudest, power);
     if (first < 0) first = i;
     last = end;
   }
   if (first < 0) throw new Error('음성에서 발화 구간을 찾을 수 없습니다.');
-  return { start: first / buffer.sampleRate, end: last / buffer.sampleRate };
+  const active = powers.filter(power => power >= loudest * 10 ** (-24 / 10));
+  const rms = Math.sqrt(active.reduce((sum, power) => sum + power, 0) / active.length);
+  const gain = Math.min(10 ** (9 / 20), 10 ** (-15 / 20) / rms, 0.86 / peak);
+  return { span: { start: first / buffer.sampleRate, end: last / buffer.sampleRate }, gain };
 }
 
 async function readAudio(context, url, options) {
@@ -219,32 +233,46 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
       if (starts.at(-1) >= buffer.duration) throw new Error('예시 음성과 자막 길이가 맞지 않습니다.');
       return recordedPlan(starts, buffer.duration, markerEnd, buffer);
     }
-    // Only the two fixed openings recur. Reuse their checked audio in this
+    // Only the two fixed openings recur. Reuse their decoded audio in this
     // player; response text and full reports never enter the cache.
     const segments = await Promise.all(cues.map(async (cue, index) => {
       const opening = index === 0 && (cue.ja === '解。' || cue.ja === '問。');
       if (opening && openingClips.has(cue.ja)) return openingClips.get(cue.ja);
+      if (opening && cue.ja === '解。') {
+        try {
+          const buffer = await readAudio(ctx, '/assets/kai.wav', { signal });
+          if (signal.aborted) throw signal.reason;
+          if (buffer.duration < recordedOpening.end) throw new Error('불완전한 시작 음성');
+          const segment = { buffer, span: recordedOpening, rate: RECORDED_MARKER_RATE, tail: buffer.duration - recordedOpening.end };
+          openingClips.set(cue.ja, segment);
+          return segment;
+        } catch (error) {
+          if (signal.aborted) throw error;
+          // The speech endpoint can still supply the marker if the asset is unavailable.
+        }
+      }
       const buffer = await readAudio(ctx, '/api/speak', {
         method: 'POST', signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ spoken: cue.ja, language: 'ja' }),
       });
       if (signal.aborted) throw signal.reason;
-      const segment = { buffer, span: speechSpan(buffer) };
-      if (opening) openingClips.set(cue.ja, segment);
+      const segment = { buffer, ...measureSpeech(buffer) };
+      // If the local 解 was temporarily unavailable, try it again next time.
+      if (opening && cue.ja === '問。') openingClips.set(cue.ja, segment);
       return segment;
     }));
     if (signal.aborted) throw signal.reason;
     const starts = [];
     let onset = 0.065;
-    const clips = segments.map(({ buffer, span }, i) => {
-      const offset = Math.max(0, span.start - 0.022);
-      const end = Math.min(buffer.duration, span.end + 0.035);
+    const clips = segments.map(({ buffer, span, rate = 1, gain, tail = 0.035 }, i) => {
+      const offset = Math.max(0, span.start - 0.022 * rate);
+      const end = Math.min(buffer.duration, span.end + tail);
       starts.push(onset);
-      const time = onset - (span.start - offset);
-      onset += span.end - span.start;
+      const time = onset - (span.start - offset) / rate;
+      onset += (span.end - span.start) / rate;
       if (i + 1 < segments.length) onset += pauseAfter(cues[i], i);
-      return { buffer, time, offset, length: end - offset };
+      return { buffer, time, offset, length: end - offset, rate, gain };
     });
     return { starts, duration: onset + CAPTION_HOLD, clips };
   }
@@ -284,7 +312,13 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
         turn.sources.push(source);
         source.buffer = clip.buffer;
         source.playbackRate.value = clip.rate ?? 1;
-        source.connect(input);
+        if (clip.gain === undefined) source.connect(input);
+        else {
+          const level = context.createGain();
+          level.gain.value = clip.gain;
+          source.connect(level).connect(input);
+          turn.effects.push(level);
+        }
         source.start(turn.startTime + clip.time, clip.offset, clip.length);
       }
       // Audio time also advances in a background tab, where animation frames stop.

@@ -10,7 +10,7 @@ for (const [file, type] of [
 ]) {
   resources[file === 'index.html' ? '/' : '/' + file] = {type, text:await readFile(file,'utf8')};
 }
-const media = {mp3:'audio/mpeg', svg:'image/svg+xml', zip:'application/zip', png:'image/png'};
+const media = {mp3:'audio/mpeg', wav:'audio/wav', svg:'image/svg+xml', zip:'application/zip', png:'image/png'};
 async function includeAsset(directory, file) {
   const type = media[file.split('.').pop()];
   if (!type) throw new Error('Unsupported asset: ' + file);

@@ -2,7 +2,7 @@ from pathlib import Path
 import numpy as np
 from scipy.io.wavfile import read,write
 from scipy.signal import fftconvolve,butter,sosfilt
-import subprocess
+import subprocess, sys
 import argparse, json, os
 root=Path(__file__).resolve().parent
 args=argparse.ArgumentParser(description='Build the original Japanese prosody and room mix.')
@@ -87,9 +87,11 @@ ff=['ffmpeg','-hide_banner','-loglevel','error','-y']
 run(ff+['-i',str(p/'mix.wav'),'-af','volume=7dB,alimiter=limit=0.81:attack=5:release=50:level=false:latency=true','-c:a','pcm_f32le',str(p/'limited.wav')])
 gain=0
 for i in range(5):
- run(ff+['-i',str(p/'limited.wav'),'-af',f'volume={gain:.3f}dB','-c:a','libmp3lame','-b:a','256k',str(p/'final.mp3')])
- m=run(['ffmpeg','-hide_banner','-i',str(p/'final.mp3'),'-af','loudnorm=I=-13:LRA=7:TP=-1:print_format=json','-f','null','-'])
+ run(ff+['-i',str(p/'limited.wav'),'-af',f'volume={gain:.3f}dB','-c:a','libmp3lame','-b:a','256k',str(p/'master.mp3')])
+ m=run(['ffmpeg','-hide_banner','-i',str(p/'master.mp3'),'-af','loudnorm=I=-13:LRA=7:TP=-1:print_format=json','-f','null','-'])
  loud=json.JSONDecoder().raw_decode(m[m.rindex('{'):])[0];delta=-12.92-float(loud['input_i'])
  if abs(delta)<=.02:break
  gain+=delta
 print(loud['input_i'],loud['input_tp'],flush=True)
+subprocess.run([sys.executable, str(root/'shape-delivery.py'), opts.scene,
+                str(p/'master.mp3'), str(p/'final.mp3')], check=True)

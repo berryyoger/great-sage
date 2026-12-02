@@ -26,6 +26,10 @@ film/assets에는 원래 영화에 사용한 태양·지구·달 이미지가 �
 
 11화의 「解」와 브라우저의 일식 답변을 같은 대역에서 측정했다. 안정된 모음의 기본주파수 중앙값은 원작 약 212Hz, 앱 약 213Hz였다. 좌우 차 성분이 가운데 성분에 이어 올라오는 시간은 106ms와 108ms였다. 방송 믹스에는 대사와 배경음이 함께 들어 있다. [비교 파형](voice/anime-voice-comparison.png) · [측정 스크립트](voice/compare-anime.py)
 
+같은 일식 대사를 일반 답변으로 합성해 브라우저의 최종 스테레오 출력을 녹음했다. 비교본은 0초에 수정 전, 8.28초에 수정 후가 시작되며 각각 −18 LUFS로 맞췄다. 앱의 원래 재생 음량으로 측정하면 일식 예시와 일반 답변의 차이는 6.70 LU에서 0.63 LU로 줄었다. [일반 답변의 일본어 음성 전후 듣기](voice/japanese-delivery-ab.mp3)
+
+일반 답변의 「解」는 일식 예시에서 분리한 합성 음성을 재사용한다. 본문은 이어지는 절, 판정, 확인 질문에 각각 다른 말끝을 지정한다. 예시 녹음은 유성음의 음높이와 강세를 단어별로 편집했다. 일식에서는 「遮る」를 살리고 「ためです」의 끝을 낮추었다. 무게 답변에서는 「同じ」와 「相当」에 강세를 주었다. [구절별 편집값](voice/shape-delivery.py)
+
 ### 이전 애드온 음향 비교
 
 당시 시안은 [Minecraft Great Sage 0.0.7.1 배포본](https://modrinth.com/mod/great-sage/version/rBHjJbyA)의 답변 첫말 「解」와 같은 대사를 비교해 조정했다. JAR의 `assets/greatsage/sounds.json`에서 `voice.kai`가 가리키는 파일은 `assets/greatsage/sounds/voice/kai.ogg`다. 애드온은 이 파일을 한 번 재생하며 시작 차임은 별도 음원이다. 추출한 원본의 SHA-256은 `98ae9938d9953e5006fcbc4ca8744f87574d8d2fe1dc36f67268a19560144b1e`다. [제작자의 음성 마커 설명](https://wiki.astrosmp.fr/en/great-sage/sage-menu)
@@ -58,7 +62,7 @@ npm run qa
 
 voice/에서 timing.json의 source_boundaries_s는 원음의 구문 경계, target_intervals_s는 구문별 목표 길이(초)다. render-voice.py는 warp.c와 이 값을 사용해 각 구절의 음높이와 포먼트를 유지한 채 시간을 늘이거나 줄인다. 직접음은 중앙에, 본문 대비 약 −15 dB의 잔향은 스테레오에 더한다. 프리딜레이는 19ms, 좌우에서 측정한 감쇠 시간은 약 0.41~0.42초다.
 
-Python에 numpy와 scipy를, 시스템에 C 컴파일러와 [Rubber Band의 개발 헤더·라이브러리](https://breakfastquay.com/rubberband/)를 설치한다. FFmpeg에는 rubberband, alimiter, loudnorm 필터 및 libmp3lame 인코더가 필요하다. Linux·macOS에서는 개발용 패키지의 pkg-config 경로를 설정한 뒤 voice/에서 아래와 같이 실행한다. Windows에서는 WSL에서 같은 명령을 사용하거나 네이티브로 컴파일한 warp.exe를 --warp로 지정한다.
+Python에 numpy, scipy, av, praat-parselmouth를, 시스템에 C 컴파일러와 [Rubber Band의 개발 헤더·라이브러리](https://breakfastquay.com/rubberband/)를 설치한다. FFmpeg에는 rubberband, alimiter, loudnorm 필터 및 libmp3lame 인코더가 필요하다. Linux·macOS에서는 개발용 패키지의 pkg-config 경로를 설정한 뒤 voice/에서 아래와 같이 실행한다. Windows에서는 WSL에서 같은 명령을 사용하거나 네이티브로 컴파일한 warp.exe를 --warp로 지정한다.
 
 ```sh
 cc -O2 warp.c -o warp $(pkg-config --cflags --libs rubberband)
@@ -66,7 +70,7 @@ python render-voice.py eclipse
 python render-voice.py weight
 ```
 
-각 장면의 build/하위 폴더에 final.mp3, mix.wav, 편집된 구절, 직접음 자막 시각이 만들어진다. 이관 검증 환경에서 두 final.mp3 모두 사이트 배포본과 SHA-256이 일치했다. Rubber Band 라이브러리는 [GPL 또는 상용 라이선스](https://breakfastquay.com/rubberband/license.html)로 배포되며, 이 묶음에는 프로젝트의 호출용 C 소스만 들어 있다.
+각 장면의 build/하위 폴더에 구절 편집 전의 master.mp3, 최종 final.mp3, mix.wav, 편집된 구절, 직접음 자막 시각이 만들어진다. 억양만 다시 편집하려면 같은 폴더의 마스터로 `python shape-delivery.py eclipse build/eclipse/master.mp3 build/eclipse/final.mp3`를 실행한다. Rubber Band 라이브러리는 [GPL 또는 상용 라이선스](https://breakfastquay.com/rubberband/license.html)로 배포되며, 이 묶음에는 프로젝트의 호출용 C 소스만 들어 있다.
 
 새 대사를 합성하려면 synthesize.py의 phrases를 편집한다. [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)와 numpy를 설치하고 [Supertonic 3 ONNX 배포본](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2)을 별도로 받아 압축을 푼다. voice/에서 `python synthesize.py sherpa-onnx-supertonic-3-tts-int8-2026-05-11`을 실행하면 build/new-takes에 새 WAV가 생성된다. 새로 합성한 대사를 타이밍 편집에 사용하려면 해당 구절 WAV와 timing.json의 원음 경계를 함께 갱신한다. 기존 WAV만으로 두 최종 믹스를 만드는 데 모델 다운로드는 필요하지 않다. [제작사 모델 라이선스 OpenRAIL-M](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE) · [제작사 예제 코드 MIT](https://github.com/supertone-inc/supertonic/blob/main/LICENSE) · [sherpa-onnx 라이선스](https://github.com/k2-fsa/sherpa-onnx/blob/master/LICENSE)
 

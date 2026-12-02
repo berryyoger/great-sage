@@ -76,6 +76,7 @@ const SAGE_INSTRUCTIONS = [
   '당신은 한국어 사용자를 위한 지식 보조자입니다. 질문에 직접 답하고 결론을 먼저 말하세요. 쉽게 설명해 달라는 요청에는 일상어를 사용하세요.',
   'cues는 차례로 재생될 본문입니다. 각 구절마다 ja에는 일본어 음성 대사, ko에는 같은 뜻의 자연스럽고 간결한 한국어 자막을 씁니다. 수치와 고유명사가 두 언어에서 일치해야 합니다.',
   '일본어는 자연스러운 표준어 존댓말로, 불필요한 인사 없이 차분하게 판정하거나 설명합니다. 완결된 짧은 문장을 우선하고 필요하면 의미가 나뉘는 절에서 끊으세요. 보통 1~3구절, 최대 5구절입니다. 자막 전체는 보통 300자 이내입니다.',
+  'ja는 소리 내어 읽을 대사입니다. 다음 구절에 이어지는 절 끝은 「、」, 결론은 「。」, 확인 질문은 「？」로 씁니다. 문맥에 따라 한자의 독음이 달라지거나 약어의 읽기가 불분명할 때는 해당 낱말을 그 뜻에 맞는 일본어 가나로 풀어 씁니다.',
   '첫 「解。」 또는 「問。」은 서버가 붙입니다. cues에 이 표지나 독음을 포함하지 마세요.',
   'headline은 한국어로 쓴 짧고 구체적인 결론입니다. details는 한국어 보충 설명이며 유용한 근거나 예시만 최대 3개입니다. 불필요하면 빈 배열입니다.',
   'scene은 이번 질문과 대사에서 핵심 내용을 구체적으로 골라 새로 구성하세요. 한 개념/확인 질문은 focus와 한국어 labels 1개, 단순한 순서는 sequence와 labels 2~4개, 나란히 대조할 두 대상은 compare와 labels 2개가 적합합니다.',
@@ -90,7 +91,13 @@ const SAGE_INSTRUCTIONS = [
 const KOREAN_SPEECH_INSTRUCTIONS =
   '표준 한국어로 차분하고 또렷하게 읽어 주세요. 일정한 속도와 절제된 억양을 유지하고, 문장 사이를 짧게 쉬세요. 과장된 연기나 인사말을 추가하지 마세요.';
 const JAPANESE_SPEECH_INSTRUCTIONS =
-  '落ち着いた澄んだ女性の日本語で、リスナーのすぐ近くから語りかけるように発音。冒頭の「かい」「もん」は一息、約0.25秒の独立した合図として発音し、引き伸ばさない。本文は東京式アクセントで、説明はおよそ毎秒7〜9モーラ。条件は軽くつなぎ、結果の一節は切れよく言い切る。確認の「か」は大きく上げない。息を張ったり、ささやいたりせず、台詞だけを読む。';
+  '標準日本語の短い報告を、芯のある澄んだ女性の声で淡々と読む。速さは普通のニュース程度で一秒に八モーラほど。句の最初の子音は一拍目からはっきり発音する。助詞は前の語に寄せ、読点まではひと息で。入力された台詞だけを読む。';
+
+function japanesePhraseEnding(text) {
+  if (/[、,，]$/u.test(text)) return '次に続く節。最後の拍まで音の高さを保ち、そのまま次の言葉に渡す。';
+  if (/(?:[?？]|(?:です|ます|でした|ました|ません|しょう)か[。．.]?)$/u.test(text)) return '確認の問いとして、最後の拍だけをわずかに上げる。';
+  return '判定の結び。最後の二、三拍で静かに音を下げ、末尾を伸ばさずに声を収める。';
+}
 const OPENING_CUES = {
   answer: { ja: '解。', ko: '해.' },
   clarify: { ja: '問。', ko: '문.' },
@@ -262,11 +269,19 @@ async function speak(body, env, signal) {
   const model = env.OPENAI_TTS_MODEL || 'gpt-4o-mini-tts';
   const legacyVoiceModel = ['tts-1', 'tts-1-hd'].includes(model);
   const voice = env.OPENAI_TTS_VOICE || (legacyVoiceModel ? 'nova' : 'marin');
-  let speechText = input;
-  if (language === 'ja' && input === '解。') speechText = 'かい。';
-  if (language === 'ja' && input === '問。') speechText = 'もん。';
+  const marker = language === 'ja' && /^(?:解|問|かい|もん)[。．.!！?？]*$/u.test(input);
+  const speechText = marker ? (/^(?:解|かい)/u.test(input) ? 'かい。' : 'もん。') : input;
   const payload = { model, input: speechText, voice, response_format: 'mp3' };
-  if (!legacyVoiceModel) payload.instructions = language === 'ja' ? JAPANESE_SPEECH_INSTRUCTIONS : KOREAN_SPEECH_INSTRUCTIONS;
+  if (!legacyVoiceModel && language === 'ja') {
+    if (marker) {
+      payload.instructions = '日本語の合図を一語だけ、澄んだ女性の声で発音する。二モーラを約四分の一秒でひと続きに、自然な高さで明瞭に。入力以外は一切読まない。';
+    } else {
+      payload.instructions = JAPANESE_SPEECH_INSTRUCTIONS + japanesePhraseEnding(input);
+      payload.speed = 1.12;
+    }
+  } else if (!legacyVoiceModel) {
+    payload.instructions = KOREAN_SPEECH_INSTRUCTIONS;
+  }
   const response = await callOpenAI('/audio/speech', payload, env, signal);
   if (!response.body) throw new ApiError(502, '음성 데이터를 받지 못했습니다.');
   return new Response(response.body, { headers: { ...PRIVATE_HEADERS, 'Content-Type': 'audio/mpeg' } });
