@@ -190,7 +190,7 @@ export function createWakeListener({ onState, onTranscript, onQuestion, onError,
   let enabled = false, paused = false, collecting = false;
   let state = 'off';
   let previousSessions = '', currentPart = '', interim = false;
-  let silenceTimer, restartTimer;
+  let silenceTimer, restartTimer, startupTimer;
   let quickEndings = 0, networkRetries = 0;
 
   function setState(next) {
@@ -209,11 +209,12 @@ export function createWakeListener({ onState, onTranscript, onQuestion, onError,
   }
   function release() {
     clearTimeout(restartTimer);
+    clearTimeout(startupTimer);
     meter.stop();
     const old = recognition;
     recognition = null;
     if (!old) return;
-    old.onaudiostart = old.onaudioend = old.onspeechstart = old.onspeechend = null;
+    old.onstart = old.onaudiostart = old.onaudioend = old.onspeechstart = old.onspeechend = null;
     old.onend = old.onresult = old.onerror = null;
     try { old.abort(); } catch { /* The browser may already have ended it. */ }
   }
@@ -276,6 +277,12 @@ export function createWakeListener({ onState, onTranscript, onQuestion, onError,
       let wakeLocked = collecting;
       let wakeInSession = false;
 
+      function captureStarted() {
+        if (recognition !== session || !canListen()) return;
+        clearTimeout(startupTimer);
+        if (collecting && silenceTimer === undefined) armEndpoint(questionText() ? 6500 : 12000);
+      }
+
       function consume(event) {
         const { results } = event;
         if (!results) return;
@@ -305,9 +312,10 @@ export function createWakeListener({ onState, onTranscript, onQuestion, onError,
         // present; an interim at the end can be modified or removed.
         let nextPart = hit?.text || '';
         for (let i = hit ? hit.last + 1 : first; i < results.length; i++) {
-          const text = bestText(results[i]).replace(wakeWord, '').trim();
-          if (text) nextPart = joinSpeech(nextPart, text);
+          nextPart = joinSpeech(nextPart, bestText(results[i]));
         }
+        // Direct questions may still start with a wake word spread across results.
+        nextPart = nextPart.replace(wakeWord, '').trim();
         const nextInterim = results.length > 0 && !results[results.length - 1].isFinal;
         const changed = currentPart !== nextPart || interim !== nextInterim;
         currentPart = nextPart;
@@ -318,11 +326,12 @@ export function createWakeListener({ onState, onTranscript, onQuestion, onError,
         }
       }
 
+      session.onstart = captureStarted;
       session.onaudiostart = () => {
         audioEnded = false;
         if (recognition === session && canListen()) {
           meter.start();
-          if (collecting && silenceTimer === undefined) armEndpoint(questionText() ? 6500 : 12000);
+          captureStarted();
         }
       };
       session.onaudioend = () => {
@@ -331,6 +340,7 @@ export function createWakeListener({ onState, onTranscript, onQuestion, onError,
       };
       session.onspeechstart = () => {
         if (recognition !== session) return;
+        captureStarted();
         hearing = true;
         // Don't submit the previous clause as a new utterance is starting.
         if (collecting) armEndpoint(12000);
@@ -342,6 +352,7 @@ export function createWakeListener({ onState, onTranscript, onQuestion, onError,
       };
       session.onresult = event => {
         if (recognition !== session || !canListen()) return;
+        captureStarted();
         if (!audioEnded) meter.start();
         hadResults = true;
         quickEndings = networkRetries = 0;
@@ -366,6 +377,7 @@ export function createWakeListener({ onState, onTranscript, onQuestion, onError,
       };
       session.onend = () => {
         if (recognition !== session) return;
+        clearTimeout(startupTimer);
         meter.stop();
         recognition = null;
         if (!canListen()) return;
@@ -379,6 +391,10 @@ export function createWakeListener({ onState, onTranscript, onQuestion, onError,
         // Resume quickly so a separate question can follow the invocation.
         restartTimer = setTimeout(begin, quickEndings ? 200 * quickEndings : 100);
       };
+      // A browser can expose SpeechRecognition but never start its service.
+      startupTimer = setTimeout(() => {
+        if (recognition === session) fail('service-unavailable', '음성 인식 서비스가 응답하지 않습니다. 마이크 권한을 확인하거나 다른 입력 방식을 선택해 주세요.');
+      }, 20000);
       session.start();
       if (recognition === session) setState(collecting ? 'listening' : 'waiting');
     } catch (error) {
@@ -387,20 +403,29 @@ export function createWakeListener({ onState, onTranscript, onQuestion, onError,
     }
   }
 
+  function start(direct) {
+    if (!Recognition) {
+      onError('이 브라우저에서는 음성 호출을 지원하지 않습니다. 텍스트로 질문할 수 있습니다.', 'unsupported', '');
+      return;
+    }
+    if (direct) {
+      // An existing wake session may contain ambient speech in its result list.
+      release();
+      clearQuestion();
+      collecting = true;
+      paused = false;
+    } else if (enabled) return;
+    if (!enabled) document.addEventListener('visibilitychange', visibilityChanged);
+    enabled = true;
+    meter.resetPermissionAttempt();
+    quickEndings = networkRetries = 0;
+    begin();
+  }
+
   return {
     supported: Boolean(Recognition),
-    start() {
-      if (!Recognition) {
-        onError('이 브라우저에서는 음성 호출을 지원하지 않습니다. 텍스트로 질문할 수 있습니다.', 'unsupported', '');
-        return;
-      }
-      if (enabled) return;
-      enabled = true;
-      meter.resetPermissionAttempt();
-      quickEndings = networkRetries = 0;
-      document.addEventListener('visibilitychange', visibilityChanged);
-      begin();
-    },
+    start: () => start(false),
+    startQuestion: () => start(true),
     stop,
     pause() {
       paused = true;

@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
   <meta name="theme-color" content="#000000">
   <title>대현자</title>
   <link rel="stylesheet" href="/style.css">
@@ -10,7 +10,7 @@
 <body data-view="idle" data-state="off">
   <main aria-label="대현자">
     <canvas id="thought-field" aria-hidden="true"></canvas>
-    <p class="sr-only" id="guide">중앙의 표식을 누르면 마이크를 켤 수 있습니다. “대현자”라고 부른 뒤 질문하세요. 키보드에서 슬래시를 누르면 글로 질문할 수 있습니다. 답변은 일본어 AI 합성 음성과 한국어 자막으로 재생됩니다.</p>
+    <p class="sr-only" id="guide">마이크 버튼을 누르고 질문을 말씀하세요. 키보드 버튼이나 슬래시 키로 질문을 입력할 수도 있습니다. 답변은 일본어 음성과 한국어 자막으로 재생됩니다.</p>
     <p class="sr-only" id="phase-announcement" role="status" aria-atomic="true"></p>
     <button id="sage" type="button" aria-label="대현자 마이크 켜기" aria-describedby="guide">
       <span class="presence" aria-hidden="true">
@@ -19,11 +19,24 @@
       <svg id="stage" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 400" hidden aria-hidden="true" focusable="false"></svg>
     </button>
     <span id="subtitle" aria-live="polite" aria-atomic="true"></span>
+    <div class="input-controls" role="group" aria-label="질문 입력">
+      <button id="mic-toggle" type="button" aria-label="마이크로 질문하기" aria-pressed="false" title="마이크로 질문하기">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5.5 10.5v1a6.5 6.5 0 0 0 13 0v-1M12 18v3.5m-3 0h6"/></svg>
+      </button>
+      <button id="text-toggle" type="button" aria-label="키보드로 질문 입력" aria-controls="form" aria-expanded="false" aria-keyshortcuts="/" title="키보드로 질문 입력 (/)">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M6 9h.5m3 0h.5m3 0h.5m3 0h.5M6 12h.5m3 0h.5m3 0h.5m3 0h.5M8 15h8"/></svg>
+      </button>
+    </div>
     <div class="prompt">
       <p id="heard" hidden dir="auto"></p>
       <p id="feedback" aria-live="polite" aria-atomic="true"></p>
       <form id="form" hidden>
-        <input id="input" aria-label="대현자에게 질문하기" placeholder="질문을 입력하세요" autocomplete="off" maxlength="2000" enterkeyhint="send">
+        <div class="question-row">
+          <input id="input" aria-label="대현자에게 질문하기" placeholder="질문을 입력하세요" autocomplete="off" maxlength="2000" enterkeyhint="send">
+          <button id="send-question" type="submit" aria-label="질문 보내기" title="질문 보내기">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
+          </button>
+        </div>
         <button id="record-fallback" type="button" hidden>이번 질문만 녹음해 보내기</button>
         <a id="open-standalone" href="/" target="_blank" rel="noopener" hidden>새 탭에서 마이크 사용하기</a>
       </form>

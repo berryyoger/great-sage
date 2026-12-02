@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "node serve.mjs",
     "build": "node build.mjs",
-    "qa": "node studio/authoring/qa-playback.cjs"
+    "qa": "node studio/authoring/qa-playback.cjs",
+    "qa:input": "node studio/authoring/qa-input.cjs"
   },
   "engines": {
     "node": ">=22"

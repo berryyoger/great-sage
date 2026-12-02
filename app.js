@@ -16,6 +16,8 @@ const subtitle = el('subtitle');
 const form = el('form');
 const input = el('input');
 const recordButton = el('record-fallback');
+const textButton = el('text-toggle');
+const micButton = el('mic-toggle');
 
 function stored(storage, key, fallback) {
   try { return JSON.parse(window[storage].getItem(key)) ?? fallback; }
@@ -49,6 +51,9 @@ let returnTimer;
 let feedbackTimer;
 let inputRevision = 0;
 let recordState = '';
+let directQuestion = false;
+let transcriptionMode;
+let statusRequest;
 
 const actionLabels = {
   waiting: '대현자 호출 대기. 마이크 끄기',
@@ -73,6 +78,11 @@ function render() {
   const defaultLabel = listener.supported ? '대현자. 마이크를 켠 뒤 대현자라고 불러 주세요.' : '대현자에게 텍스트로 질문하기';
   const recordingLabel = recordState === 'recording' ? '녹음을 마치고 질문 보내기' : recordState ? '녹음 취소' : '';
   sage.setAttribute('aria-label', recordingLabel || actionLabels[state] || (micOn ? actionLabels.waiting : defaultLabel));
+  const micLabel = recordingLabel || (directQuestion ? '음성 질문 취소' : '마이크로 질문하기');
+  micButton.setAttribute('aria-label', micLabel);
+  micButton.title = micLabel;
+  micButton.setAttribute('aria-pressed', String(Boolean(recordState || directQuestion)));
+  textButton.setAttribute('aria-expanded', String(!form.hidden));
   orb.setState(state);
   text('phase-announcement', announcements[state] || '');
 }
@@ -135,19 +145,42 @@ function cancelRecording() {
   recorder.cancel();
   resetRecording();
 }
+function endDirectQuestion() {
+  if (!directQuestion) return;
+  directQuestion = false;
+  if (!micOn) listener.stop();
+}
 async function offerRecording(revision) {
   if (!recorder.supported) return;
   try {
     const response = await fetch('/api/status', {cache:'no-store'});
     const status = response.ok && await response.json();
-    if (revision === inputRevision && !form.hidden && status.configured) recordButton.hidden = false;
+    if (revision === inputRevision && !form.hidden && (status.transcription === 'local' || status.configured)) recordButton.hidden = false;
   } catch { /* Text input is available even when the server is offline. */ }
 }
 function embeddedMicBlocked() {
   const policy = document.permissionsPolicy || document.featurePolicy;
   return window.top !== window && policy?.allowsFeature?.('microphone') === false;
 }
-function openInput(draft = '', allowRecording = !listener.supported, blockedByFrame = false) {
+function resolveTranscriptionMode() {
+  if (!statusRequest) {
+    statusRequest = fetch('/api/status', { cache: 'no-store', signal: AbortSignal.timeout(5000) })
+      .then(async response => {
+        if (!response.ok) return undefined;
+        const status = await response.json();
+        return status.transcription ?? (status.configured ? 'service' : 'none');
+      })
+      .catch(() => undefined)
+      .then(mode => {
+        transcriptionMode = mode;
+        statusRequest = undefined;
+        return mode;
+      });
+  }
+  return statusRequest;
+}
+function openInput(draft = input.value, allowRecording = !listener.supported, blockedByFrame = false) {
+  endDirectQuestion();
   cancelRecording();
   resetTurn();
   idle();
@@ -158,15 +191,17 @@ function openInput(draft = '', allowRecording = !listener.supported, blockedByFr
   input.value = draft;
   listener.pause();
   setPhase('');
+  render();
   input.focus();
   if (allowRecording && !blockedByFrame) void offerRecording(revision);
 }
-function closeInput(focusSage = true) {
+function closeInput(focusSage = true, clearDraft = true) {
   inputRevision++;
   cancelRecording();
   form.hidden = true;
-  input.value = '';
+  if (clearDraft) input.value = '';
   recordButton.hidden = true;
+  render();
   if (focusSage) sage.focus({ preventScroll: true });
 }
 function showCaptionPage(progress) {
@@ -335,18 +370,28 @@ const listener = createWakeListener({
       resetTurn();
       idle();
       phase = '';
+      if (directQuestion) notice('질문을 말씀해 주세요.');
     } else heard();
     render();
   },
   onTranscript(value) { if (micState === 'listening' && !turn && form.hidden) heard(value); },
-  onEmpty() { heard(); notice('질문을 듣지 못했습니다. “대현자”라고 다시 부른 뒤 질문해 주세요.'); },
-  onQuestion(value) { if (form.hidden) void ask(value); },
+  onEmpty() {
+    endDirectQuestion();
+    heard();
+    render();
+    notice('질문을 듣지 못했습니다. 마이크를 눌러 다시 말씀해 주세요.');
+  },
+  onQuestion(value) {
+    endDirectQuestion();
+    if (form.hidden) void ask(value);
+  },
   onError(message, code, draft = '') {
+    directQuestion = false;
     micOn = false;
     micState = 'off';
     save('localStorage', micKey, false);
     const frame = embeddedMicBlocked() || (window.top !== window && ['not-allowed','service-not-allowed'].includes(code));
-    if (interacted && !turn) openInput(draft, ['network','service-not-allowed','unsupported','language-not-supported','service-unavailable','start-failed'].includes(code), frame);
+    if (interacted && !turn) openInput(draft || input.value, ['network','service-not-allowed','unsupported','language-not-supported','service-unavailable','start-failed'].includes(code), frame);
     render();
     notice(message);
   },
@@ -368,12 +413,13 @@ const recorder = createQuestionRecorder({
   onError(message) {
     resetRecording();
     setPhase('');
-    notice(message);
-    if (!form.hidden) input.focus();
+    if (form.hidden) openInput();
+    else { render(); input.focus(); }
+    notice(message, true);
   },
 });
 
-recordButton.addEventListener('click', () => {
+function startRecording() {
   if (recordState === 'recording') { recorder.finish(); return; }
   if (recordState) return;
   void player.unlock();
@@ -382,9 +428,64 @@ recordButton.addEventListener('click', () => {
   input.disabled = true;
   recordButton.disabled = true;
   recordButton.textContent = '마이크 연결 중';
-  notice();
+  notice('마이크 연결 중…', true);
   render();
   void recorder.start();
+}
+recordButton.addEventListener('click', startRecording);
+
+function dismissInput() {
+  closeInput(false);
+  notice();
+  setPhase('');
+  listener.resume();
+  textButton.focus({ preventScroll: true });
+}
+
+textButton.addEventListener('click', () => {
+  interacted = true;
+  void player.unlock();
+  if (form.hidden || recordState) openInput();
+  else dismissInput();
+});
+
+micButton.addEventListener('click', async () => {
+  interacted = true;
+  void player.unlock();
+  if (recordState === 'recording') { recorder.finish(); return; }
+  if (recordState) { openInput(); return; }
+  if (directQuestion) {
+    endDirectQuestion();
+    if (micOn) { listener.pause(); listener.resume(); }
+    heard(); notice(); render();
+    return;
+  }
+  if (embeddedMicBlocked()) {
+    openInput(input.value, false, true);
+    notice('이 화면에서는 마이크를 사용할 수 없습니다. 새 탭에서 열거나 질문을 입력해 주세요.', true);
+    return;
+  }
+  if (turn) leaveAnswer();
+  if (!form.hidden) closeInput(false, false);
+  const revision = ++inputRevision;
+  directQuestion = true;
+  render();
+  const mode = transcriptionMode ?? await resolveTranscriptionMode();
+  if (!directQuestion || revision !== inputRevision || document.hidden) return;
+  if (!mode || (mode === 'local' && !recorder.supported)) {
+    openInput(input.value, false);
+    notice(!mode ? '마이크 연결 방식을 확인하지 못했습니다. 다시 누르거나 질문을 입력해 주세요.' :
+      '이 브라우저는 로컬 마이크 녹음을 지원하지 않습니다. 질문을 입력해 주세요.', true);
+    return;
+  }
+  if (recorder.supported && (mode === 'local' || !listener.supported)) {
+    directQuestion = false;
+    startRecording();
+    return;
+  }
+  notice('질문을 말씀해 주세요.');
+  listener.startQuestion();
+  render();
 });
 
 sage.setAttribute('aria-keyshortcuts', '/ Escape');
@@ -397,7 +498,14 @@ sage.addEventListener('click', () => {
   void player.unlock();
   if (recordState) {
     if (recordState === 'recording') recorder.finish();
-    else { cancelRecording(); setPhase(''); render(); notice(); }
+    else {
+      cancelRecording(); setPhase(''); render(); notice();
+      if (form.hidden) listener.resume();
+    }
+    return;
+  }
+  if (directQuestion) {
+    micButton.click();
     return;
   }
   if (phase === 'blocked') {
@@ -457,9 +565,19 @@ if (document.fullscreenEnabled) {
   });
 }
 
+let composing = false;
+let imeEnter = false;
+input.addEventListener('compositionstart', () => { composing = true; });
+input.addEventListener('compositionend', () => { composing = false; });
+input.addEventListener('keydown', event => {
+  if (event.key === 'Enter' && (event.isComposing || composing || event.keyCode === 229)) {
+    imeEnter = true;
+    setTimeout(() => { imeEnter = false; }, 0);
+  }
+});
 form.addEventListener('submit', event => {
   event.preventDefault();
-  if (form.hidden || !input.value.trim()) return;
+  if (composing || imeEnter || form.hidden || input.disabled || !input.value.trim()) return;
   interacted = true;
   void player.unlock();
   const value = input.value;
@@ -469,21 +587,23 @@ form.addEventListener('submit', event => {
 document.addEventListener('pointerdown', () => { interacted = true; }, { capture: true, passive: true });
 document.addEventListener('keydown', event => {
   interacted = true;
-  if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.isComposing || composing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.key === 'Escape') {
-    if (!form.hidden) {
+    if (recordState && form.hidden) {
       event.preventDefault();
-      closeInput();
-      notice();
-      setPhase('');
-      listener.resume();
+      openInput();
+    } else if (!form.hidden) {
+      event.preventDefault();
+      dismissInput();
     } else if (turn) {
       event.preventDefault();
       leaveAnswer();
     } else if (micState === 'listening') {
       event.preventDefault();
+      endDirectQuestion();
       listener.pause();
       listener.resume();
+      notice(); render();
     }
   } else if (event.key === '/' && !event.repeat && form.hidden && !event.target?.isContentEditable) {
     event.preventDefault();
@@ -502,8 +622,21 @@ async function restoreMic() {
     render();
   } catch { /* A first tap is required when the browser cannot verify permission. */ }
 }
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) return;
+  if (directQuestion || recordState === 'starting' || recordState === 'recording') {
+    endDirectQuestion();
+    if (recordState) {
+      cancelRecording();
+      setPhase('');
+      if (form.hidden) listener.resume();
+    }
+    heard(); notice(); render();
+  }
+});
 window.addEventListener('pagehide', () => {
   interacted = false;
+  directQuestion = false;
   closeInput(false);
   micOn = false;
   listener.stop();
@@ -511,6 +644,10 @@ window.addEventListener('pagehide', () => {
   phase = '';
   idle();
 });
-window.addEventListener('pageshow', () => { render(); void restoreMic(); });
+window.addEventListener('pageshow', () => {
+  render();
+  void restoreMic();
+  void resolveTranscriptionMode();
+});
 idle();
 render();

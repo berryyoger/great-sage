@@ -147,7 +147,9 @@ export function createQuestionRecorder({ onState, onLevel, onTranscript, onError
       clearTimeout(turn.networkTimer);
       if (active !== turn) return false;
       if (!data || typeof data.configured !== 'boolean') throw new Error('음성 변환 서비스에 연결하지 못했습니다.');
-      if (!data.configured) throw new Error('서버에 음성 변환이 연결되어 있지 않습니다. 텍스트로 질문해 주세요.');
+      if (!data.configured && data.transcription !== 'local') {
+        throw new Error('이 브라우저에서 사용할 한국어 받아쓰기가 연결되어 있지 않습니다. 아래에 질문을 입력해 주세요.');
+      }
       const stream = await media.getUserMedia({ audio: { channelCount: 1, echoCancellation: true }, video: false });
       if (active !== turn) { stopTracks(stream); return false; }
       turn.stream = stream;

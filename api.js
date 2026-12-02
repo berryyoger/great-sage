@@ -280,7 +280,8 @@ const AUDIO_CONTAINERS = {
 };
 
 async function transcribe(request, env) {
-  if (!env.OPENAI_API_KEY?.trim()) throw new ApiError(503, '서버에 OpenAI API 키가 연결되어 있지 않습니다.');
+  const local = typeof env.localTranscribe === 'function';
+  if (!local && !env.OPENAI_API_KEY?.trim()) throw new ApiError(503, '이 서버에 음성 인식이 연결되어 있지 않습니다.');
   const contentType = request.headers.get('content-type') || '';
   if (!/^multipart\/form-data\s*;/i.test(contentType)) throw new ApiError(415, '녹음 파일을 첨부해 주세요.');
   const controller = new AbortController();
@@ -308,12 +309,18 @@ async function transcribe(request, env) {
     if (!container.signature.every((value, index) => header[container.offset + index] === value)) {
       throw new ApiError(415, '녹음 파일 형식이 올바르지 않습니다.');
     }
-    const body = new FormData();
-    body.set('file', file, 'question.' + container.extension);
-    body.set('model', 'gpt-4o-mini-transcribe');
-    body.set('language', 'ko');
-    const response = await callOpenAI('/audio/transcriptions', body, env, controller.signal);
-    const result = await response.json();
+    let result;
+    if (local) {
+      result = await env.localTranscribe(file, container.extension, controller.signal);
+      if (result.error) throw new ApiError(result.status, result.error);
+    } else {
+      const body = new FormData();
+      body.set('file', file, 'question.' + container.extension);
+      body.set('model', 'gpt-4o-mini-transcribe');
+      body.set('language', 'ko');
+      const response = await callOpenAI('/audio/transcriptions', body, env, controller.signal);
+      result = await response.json();
+    }
     const text = typeof result?.text === 'string' ? result.text.trim() : '';
     if (!text || text.length > 2000) throw new ApiError(422, '질문을 알아듣지 못했습니다. 짧게 다시 말해 주세요.');
     return json({ text });
@@ -332,7 +339,9 @@ export async function handleApi(request, env) {
   try {
     if (url.pathname === '/api/status') {
       if (request.method !== 'GET') return json({ error: 'GET 요청만 지원합니다.' }, 405, { Allow: 'GET' });
-      return json({ configured: Boolean(env.OPENAI_API_KEY?.trim()) });
+      const configured = Boolean(env.OPENAI_API_KEY?.trim());
+      const transcription = typeof env.localTranscribe === 'function' ? 'local' : configured ? 'service' : 'none';
+      return json({ configured, transcription });
     }
     if (!['/api/ask', '/api/speak', '/api/transcribe'].includes(url.pathname)) return json({ error: '요청한 기능을 찾을 수 없습니다.' }, 404);
     if (request.method !== 'POST') return json({ error: 'POST 요청만 지원합니다.' }, 405, { Allow: 'POST' });

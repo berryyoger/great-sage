@@ -1,18 +1,23 @@
 import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { parseArgs } from 'node:util';
-import { fileURLToPath } from 'node:url';
+import { parseArgs, parseEnv } from 'node:util';
+import { localTranscriber } from './local-transcription/bridge.mjs';
 
-try {
-  process.loadEnvFile(fileURLToPath(new URL('.env.local', import.meta.url)));
-} catch (error) {
-  if (error.code !== 'ENOENT') throw error;
+function runtimeConfig() {
+  try {
+    return { ...parseEnv(readFileSync(new URL('.env.local', import.meta.url), 'utf8')), ...process.env };
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return { ...process.env };
+  }
 }
 
 const { values } = parseArgs({ options: { host: { type: 'string' }, port: { type: 'string' } } });
-const host = (values.host || process.env.HOST || '127.0.0.1').replace(/^\[(.*)\]$/, '$1');
-const port = Number(values.port ?? process.env.PORT ?? 3000);
+const startup = runtimeConfig();
+const host = (values.host || startup.HOST || '127.0.0.1').replace(/^\[(.*)\]$/, '$1');
+const port = Number(values.port ?? startup.PORT ?? 3000);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('포트는 0~65535 범위의 정수여야 합니다.');
 
 await import('./build.mjs');
@@ -54,7 +59,13 @@ const server = createServer(async (incoming, outgoing) => {
       Object.assign(options, { body: Readable.toWeb(incoming), duplex: 'half' });
     }
     const request = new Request(origin + incoming.url, options);
-    const result = await worker.fetch(request, process.env);
+    const env = {};
+    if (new URL(request.url).pathname.startsWith('/api/')) {
+      Object.assign(env, runtimeConfig());
+      const peer = incoming.socket.remoteAddress?.replace(/^::ffff:/i, '') || '';
+      if (peer === '::1' || peer.startsWith('127.')) env.localTranscribe = localTranscriber();
+    }
+    const result = await worker.fetch(request, env);
     if (outgoing.destroyed) return;
     outgoing.writeHead(result.status, Object.fromEntries(result.headers));
     if (result.body) await pipeline(Readable.fromWeb(result.body), outgoing);

@@ -1,5 +1,6 @@
 dist/
 node_modules/
+.local-stt/
 .env
 .env.*
 !.env.example
