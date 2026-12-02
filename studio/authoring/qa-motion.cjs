@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { join } = require('node:path');
 const { chromium } = require('playwright');
+const { apple, pastry, sound, checkIllustrationPlans, checkIllustrationFrames } = require('./qa-illustrations.cjs');
 
 const address = process.argv[2] || 'http://127.0.0.1:3000/';
 const speechFixture = join(__dirname, '../../assets/eclipse-condition.mp3');
@@ -73,15 +74,17 @@ function observeFrames() {
         r.top >= box.top - 1 && r.bottom <= box.bottom + 1;
       const viewport = { left: 0, right: innerWidth, top: 0, bottom: innerHeight };
       const labelBoxes = [...scene.querySelectorAll('text')].map(el => el.getBoundingClientRect()).filter(r => r.width > 0);
+      const artwork = scene.querySelector('[data-illustration]')?.dataset.action || scene.dataset.soundShot || scene.dataset.pastryShot;
       window.motionFrames.push({
         caption: subtitle.textContent, cue: Number(cue), action, from: Number(from), to: Number(to),
         firstEmphasis: emphasis(from), secondEmphasis: emphasis(to),
         hasTracer: Boolean(tracer), tracer: tracer?.getAttribute('transform'), opacity: Number(tracer?.getAttribute('opacity')),
         symbols: [...scene.querySelectorAll('[data-symbol]')].map(el => el.getAttribute('data-symbol')),
         symbolPaint: symbolDetail?.getAttribute('stroke-dashoffset') ?? symbolDetail?.getAttribute('transform'),
-        fits: captionLines.length > 0 && labelBoxes.length > 0 &&
+        fits: captionLines.length > 0 && (Boolean(artwork) || labelBoxes.length > 0) &&
           captionLines.every(r => inside(r, viewport)) && labelBoxes.every(r => inside(r, stageBox) && inside(r, viewport)) &&
           labelBoxes.every(label => captionLines.every(line => label.bottom <= line.top + 1)),
+        artwork,
       });
     }
     requestAnimationFrame(sample);
@@ -97,6 +100,15 @@ async function exercise(page, example, reduced) {
   await page.locator('#subtitle').getByText(example.cues[0][1], { exact: true }).waitFor();
   await page.waitForFunction(() => document.body.dataset.view === 'idle' && !document.getElementById('subtitle').textContent);
   const frames = await page.evaluate(() => window.motionFrames);
+  assert.equal(await page.locator('#stage > *').count(), 0, 'Scene should be cleared after playback');
+  if (example.scene.shots) {
+    for (const [i, shot] of example.scene.shots.entries()) {
+      const clause = frames.filter(frame => frame.caption === example.cues[i][1]);
+      assert.ok(clause.length && clause.every(frame => frame.cue === i && frame.artwork === (shot.action || shot) && frame.fits),
+        'Displayed artwork did not match the subtitle for ' + example.question);
+    }
+    return;
+  }
   for (const [i, { action, from, to }] of example.scene.beats.entries()) {
     const clause = frames.filter(frame => frame.caption === example.cues[i][1]);
     assert.ok(clause.length, 'No rendered frames for ' + example.cues[i][1]);
@@ -118,7 +130,6 @@ async function exercise(page, example, reduced) {
   }
   const symbols = (example.scene.nodes || []).map(node => node.symbol).filter(Boolean);
   assert.deepEqual(frames.at(-1).symbols, symbols);
-  assert.equal(await page.locator('#stage > *').count(), 0, 'Scene should be cleared after playback');
 }
 
 async function checkDeviceCueBoundary(page) {
@@ -186,10 +197,12 @@ async function checkGeneratedPlans() {
 
 (async () => {
   await checkGeneratedPlans();
+  await checkIllustrationPlans();
   const launch = process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : { channel: 'chrome' };
   const browser = await chromium.launch({ ...launch, headless: true, args: ['--mute-audio'] });
   try {
-    for (const [width, height, reduced, examples] of [[1440, 900, false, [river, thanks]], [390, 844, true, [river, folding, fabrics]]]) {
+    for (const [width, height, reduced, examples] of [[1440, 900, false, [river, thanks, apple, sound]],
+      [390, 844, true, [river, folding, fabrics, pastry]]]) {
       const page = await browser.newPage({ viewport: { width, height }, reducedMotion: reduced ? 'reduce' : 'no-preference' });
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
@@ -202,6 +215,7 @@ async function checkGeneratedPlans() {
         });
         await page.goto(address);
         if (!reduced) await checkDeviceCueBoundary(page);
+        await checkIllustrationFrames(page, reduced);
         await page.evaluate(observeFrames);
         for (const sample of examples) await exercise(page, sample, reduced);
         assert.deepEqual(errors, []);

@@ -334,7 +334,8 @@ async function ask(raw) {
   try {
     let report = matchPreset(question);
     if (!report) {
-      deadline = setTimeout(() => current.controller.abort(new DOMException('Answer timed out','TimeoutError')), 35000);
+      // A newly drawn illustration shares the answer request with the narration.
+      deadline = setTimeout(() => current.controller.abort(new DOMException('Answer timed out','TimeoutError')), 60000);
       const response = await fetch('/api/ask', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         signal: current.controller.signal, body: JSON.stringify({ question, history }),

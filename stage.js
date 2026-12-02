@@ -1,5 +1,14 @@
 import { buildEclipse, buildBalance } from './scenes.js';
 import { buildDiagram } from './diagram.js';
+import { buildIllustration } from './illustration.js';
+import { buildPastryCutaway } from './pastry-cutaway.js';
+import { buildSoundCutaway } from './sound-cutaway.js';
+
+const illustratedScenes = {
+  illustration: { height: 480, build: buildIllustration },
+  'pastry-cutaway': { height: 460, build: (group, scene, compact) => buildPastryCutaway(group, compact, scene.shots) },
+  'sound-cutaway': { height: 520, build: (group, scene, compact) => buildSoundCutaway(group, compact, scene.shots) },
+};
 
 const SVG = 'http://www.w3.org/2000/svg';
 const ink = '#f3f3f3';
@@ -24,6 +33,7 @@ function labelsFor(scene) {
 function sceneKey(scene) {
   const fields = [scene?.type, labelsFor(scene), scene?.cueCount, scene?.beats];
   if (scene?.type === 'diagram') fields.push(scene.nodes, scene.edges);
+  if (Object.hasOwn(illustratedScenes, scene?.type)) fields.push(scene.subjects, scene.shots);
   try { return JSON.stringify(fields); }
   catch { return null; }
 }
@@ -254,6 +264,7 @@ export function mountStage(svg) {
   svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
   svg.setAttribute('hidden', '');
   let scene, key, group, beats, lastCue, bodyCue, tick = null, position = 0, bodyPosition = 0, compact = false;
+  let paintingIllustration = false;
   function needsCompact() {
     const { width, height } = svg.getBoundingClientRect();
     if (scene?.type === 'eclipse' || scene?.type === 'balance') {
@@ -264,6 +275,17 @@ export function mountStage(svg) {
   function paint() {
     if (!tick) return;
     const reduced = preference.matches;
+    if (paintingIllustration) {
+      const cue = Number.isInteger(bodyCue) ? bodyCue : Math.min(scene.shots.length - 1, Math.floor(bodyPosition * scene.shots.length));
+      if (cue !== lastCue) {
+        group.setAttribute('data-cue', cue);
+        const shot = scene.shots[cue];
+        group.setAttribute('data-action', typeof shot === 'string' ? shot : shot?.action || '');
+        lastCue = cue;
+      }
+      tick(bodyPosition, reduced, cue);
+      return;
+    }
     const beat = beats ? sampleBeat(beats, bodyPosition, reduced, bodyCue) : null;
     if (beat && lastCue !== beat.cue) {
       for (const field of ['cue', 'action', 'from', 'to']) group.setAttribute('data-' + field, beat[field]);
@@ -282,9 +304,20 @@ export function mountStage(svg) {
     compact = needsCompact();
     svg.setAttribute('viewBox', '0 0 720 400');
     beats = usableBeats(scene);
-    svg.toggleAttribute('data-storyboard', Boolean(beats));
+    const illustration = Object.hasOwn(illustratedScenes, type) ? illustratedScenes[type] : null;
+    svg.toggleAttribute('data-storyboard', Boolean(beats || illustration));
     lastCue = -1;
     tick = null;
+    paintingIllustration = false;
+    if (illustration && Array.isArray(scene.shots) && scene.shots.length) {
+      if (compact) svg.setAttribute('viewBox', '0 0 400 ' + illustration.height);
+      tick = illustration.build(group, scene, compact);
+      if (typeof tick === 'function') {
+        paintingIllustration = true;
+        return;
+      }
+      group.replaceChildren();
+    }
     if (type === 'diagram') {
       if (compact) svg.setAttribute('viewBox', '0 0 400 544');
       try { tick = buildDiagram(group, scene, compact); }

@@ -1,0 +1,299 @@
+import { fruitExterior, isPictograph, selectArtwork } from './illustration-materials.js';
+
+const SVG = 'http://www.w3.org/2000/svg';
+const actions = new Set(['reveal', 'detail', 'cutaway', 'move', 'fall', 'rise', 'turn', 'pulse']);
+const color = /^#[\da-f]{6}$/i;
+const pathData = /^M[MLHVQCZ\d\s.,+\-]+$/;
+let serial = 0;
+
+function element(parent, type, attrs = {}) {
+  const el = parent.ownerDocument.createElementNS(SVG, type);
+  for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, String(value));
+  parent.append(el);
+  return el;
+}
+
+const clamp = (x, min = 0, max = 1) => Math.max(min, Math.min(max, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const ease = t => { t = clamp(t); return t * t * (3 - 2 * t); };
+
+function validScene(scene) {
+  const { subjects, shots, cueCount } = scene || {};
+  if (!Array.isArray(subjects) || !subjects.length || subjects.length > 5 || !Array.isArray(shots) ||
+      !Number.isInteger(cueCount) || shots.length !== cueCount || cueCount < 1 || cueCount > 5) return false;
+  const fits = (v, min, max) => Number.isFinite(v) && v >= min && v <= max;
+  if (!subjects.every(s => s && typeof s.name === 'string' && fits(s.x, 0, 100) && fits(s.y, 0, 100) &&
+      fits(s.size, 12, 80) && Array.isArray(s.shapes) && (s.shapes.length || isPictograph(s.pictograph)) && s.shapes.length <= 6 &&
+      s.shapes.every(p => p && typeof p.path === 'string' && p.path.length <= 1800 && pathData.test(p.path) &&
+        color.test(p.fill)))) return false;
+  const index = n => Number.isInteger(n) && n >= 0 && n < subjects.length;
+  return shots.every(s => s && actions.has(s.action) && index(s.subject) && index(s.other));
+}
+
+// A single soft light across each ink gives the cutout depth without changing
+// the hue the illustration assigned to its materials.
+function shade(hex, target, amount) {
+  const channel = at => Math.round(lerp(parseInt(hex.slice(at, at + 2), 16), target, amount));
+  return 'rgb(' + [channel(1), channel(3), channel(5)].join(',') + ')';
+}
+
+function drawPictograph(parent, pictograph) {
+  // Rasterize the local color emoji font once so the result can be scaled,
+  // moved and cut on the same image plane as the generated artwork.
+  const canvas = parent.ownerDocument.createElement('canvas');
+  canvas.width = canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    element(parent, 'text', { x: 50, y: 81, 'font-size': 83, 'text-anchor': 'middle',
+      'font-family': '"Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif' }).textContent = pictograph;
+    return;
+  }
+  ctx.font = '380px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif';
+  const m = ctx.measureText(pictograph);
+  const width = m.actualBoundingBoxLeft + m.actualBoundingBoxRight, height = m.actualBoundingBoxAscent + m.actualBoundingBoxDescent;
+  const scale = 470 / Math.max(1, width, height);
+  ctx.translate(256, 256);
+  ctx.scale(scale, scale);
+  ctx.fillText(pictograph, (m.actualBoundingBoxLeft - m.actualBoundingBoxRight) / 2,
+    (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2);
+  element(parent, 'image', { x: 0, y: 0, width: 100, height: 100, href: canvas.toDataURL('image/png') });
+}
+
+function makeArtwork(defs, camera, subjects, artwork, id) {
+  const inks = new Map();
+  function ink(hex) {
+    if (inks.has(hex)) return inks.get(hex);
+    const key = id + '-ink-' + inks.size;
+    const gradient = element(defs, 'linearGradient', { id: key, x1: 0, y1: 0, x2: .72, y2: 1 });
+    element(gradient, 'stop', { offset: 0, 'stop-color': shade(hex, 255, .11) });
+    element(gradient, 'stop', { offset: .54, 'stop-color': hex });
+    element(gradient, 'stop', { offset: 1, 'stop-color': shade(hex, 12, .17) });
+    const paint = 'url(#' + key + ')';
+    inks.set(hex, paint);
+    return paint;
+  }
+  return subjects.map((subject, i) => {
+    const art = artwork[i];
+    const prop = element(camera, 'g', { 'data-prop': i, 'data-artwork': art.type, 'aria-label': subject.name });
+    const key = id + '-section-' + i;
+    const clip = element(defs, 'clipPath', { id: key, clipPathUnits: 'userSpaceOnUse' });
+    const slice = element(clip, 'rect', { x: -8, y: -8, width: 116, height: 116 });
+    const paint = element(prop, 'g', { 'clip-path': 'url(#' + key + ')' });
+    if (art.pictograph) drawPictograph(paint, art.pictograph);
+    for (const { path, fill, width, transform, opacity } of art.shapes || []) {
+      const node = element(paint, 'path', {
+        d: path, fill: width ? 'none' : ink(fill), stroke: width ? fill : shade(fill, 20, .24), 'stroke-width': width || .65,
+        'stroke-linejoin': 'round', 'stroke-linecap': 'round',
+      });
+      if (transform) node.setAttribute('transform', transform);
+      if (opacity !== undefined) node.setAttribute('opacity', opacity);
+    }
+    // Fit the ink itself: an authored path may occupy just part of its local frame.
+    const bounds = paint.getBBox();
+    const box = bounds.width > 1 && bounds.height > 1 ? bounds : { x: 0, y: 0, width: 100, height: 100 };
+    const rim = { x: box.x + box.width / 2, y: box.y + box.height };
+    if (/잎|leaf/iu.test(subject.name)) {
+      const outline = paint.querySelector('path'), len = outline?.getTotalLength();
+      if (len > 0) {
+        let score = -Infinity;
+        for (let j = 0; j < 60; j++) {
+          const point = outline.getPointAtLength(len * j / 60);
+          const lowerEdge = point.y + .12 * point.x;
+          if (lowerEdge > score) { score = lowerEdge; rim.x = point.x; rim.y = point.y; }
+        }
+      }
+    }
+    return { prop, slice, box, rim };
+  });
+}
+
+function poseAt(start, shot, t) {
+  const poses = start.map(pose => ({ ...pose }));
+  const hero = poses[shot.subject], other = poses[shot.other];
+  const amount = ease(t);
+  if (shot.action === 'cutaway' && hero !== other) {
+    // Reveal the inside in the shell's exact image plane. The complementary
+    // clipping windows let the viewer follow the cut through both materials.
+    const hold = shot.establish ? .23 : .1;
+    const cut = ease((t - hold) / (.9 - hold));
+    other.x = hero.x; other.y = hero.y; other.size = hero.size; other.angle = hero.angle;
+    hero.left = cut; hero.alpha = cut === 1 ? 0 : 1;
+    other.left = 0; other.right = cut; other.alpha = cut > 0 ? 1 : 0;
+  } else if (shot.action === 'move' && hero !== other) {
+    const dx = other.x - hero.x, dy = other.y - hero.y;
+    const dist = Math.hypot(dx, dy);
+    const travel = Math.max(0, dist - (other.size + hero.size) * .25);
+    if (dist > 0) {
+      hero.x += dx / dist * travel * amount;
+      hero.y += dy / dist * travel * amount;
+    }
+    hero.alpha = 1;
+  } else if (shot.action === 'fall' || shot.action === 'rise') {
+    const travel = clamp((t - .12) / .83);
+    const fraction = shot.action === 'fall' ? travel * travel : 1 - (1 - travel) ** 2;
+    hero.y += shot.distance * fraction;
+    hero.alpha = 1;
+    if (shot.drop) hero.stretch = 1 + .12 * Math.sin(Math.PI * clamp(t / .36)) ** 2;
+  } else if (shot.action === 'turn') {
+    hero.angle += amount * 360;
+  } else if (shot.action === 'pulse') {
+    const pulse = Math.sin(4 * Math.PI * t) * Math.sin(Math.PI * t);
+    hero.size *= 1 + .075 * pulse;
+  } else if (shot.action === 'reveal') {
+    hero.left = 0; hero.right = 1;
+    const arrival = ease(t / .48);
+    if (hero.alpha < 1) {
+      hero.alpha = arrival;
+      hero.y += (1 - arrival) * hero.size * .055;
+    }
+  }
+  return poses;
+}
+
+function framing(poses, drawings, indices, width, height, close, turning) {
+  let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+  for (const i of indices) {
+    const { x, y, size } = poses[i], { box } = drawings[i];
+    const dx = (box.x - 50) * size / 100, dy = (box.y - 50) * size / 100;
+    const ex = dx + box.width * size / 100, ey = dy + box.height * size / 100;
+    const reach = i === turning ? Math.hypot(Math.max(-dx, ex), Math.max(-dy, ey)) : 0;
+    left = Math.min(left, x + (reach ? -reach : dx));
+    right = Math.max(right, x + (reach || ex));
+    top = Math.min(top, y + (reach ? -reach : dy));
+    bottom = Math.max(bottom, y + (reach || ey));
+  }
+  const w = Math.max(1, right - left), h = Math.max(1, bottom - top);
+  const compact = width < height;
+  const zoom = Math.min(width * (compact || close ? .9 : .82) / w, height * (close ? .78 : .66) / h, close ? 4.5 : 3.2);
+  return { x: (left + right) / 2, y: (top + bottom) / 2, zoom };
+}
+
+export function buildIllustration(root, scene, compact = false) {
+  if (!validScene(scene)) return null;
+  const { cueCount } = scene;
+  const subjects = [...scene.subjects];
+  const shells = new Map(scene.shots.filter(s => s.action === 'cutaway' && s.subject !== s.other).map(s => [s.other, s.subject]));
+  const paired = new Set(shells.values());
+  const artwork = subjects.map((s, i) => selectArtwork(s, subjects[shells.get(i)], paired.has(i)));
+  const drawable = artwork.findIndex(art => art.type !== 'unavailable');
+  if (drawable < 0) return null;
+  // An unavailable interior gets a closer view of its shell. Reprinting
+  // that same object's emoji inside a cut would suggest false anatomy.
+  const shots = scene.shots.map((shot, cue) => {
+    const index = shot.action === 'cutaway' ? shot.other : shot.subject;
+    if (cue === 0 && ['reveal','detail'].includes(shot.action) && !shells.has(index) &&
+        artwork[index].type.endsWith('-section')) {
+      const outer = fruitExterior(subjects[index]);
+      if (outer) {
+        const newIndex = subjects.length;
+        subjects.push({ ...subjects[index], name: subjects[index].name + ' 겉면' });
+        artwork.push(outer);
+        shells.set(index, newIndex);
+        return { action: 'cutaway', subject: newIndex, other: index };
+      }
+    }
+    if (artwork[index].type !== 'unavailable') return shot;
+    const outer = shells.get(index);
+    const subject = outer !== undefined && artwork[outer].type !== 'unavailable' ? outer : drawable;
+    return { action: 'detail', subject, other: subject };
+  });
+  const w = compact ? 400 : 720, h = compact ? 480 : 400;
+  const layer = element(root, 'g', { 'data-illustration': '', role: 'img',
+    'aria-label': subjects.map(subject => subject.name).join(', ') });
+  const defs = element(layer, 'defs');
+  const camera = element(layer, 'g', { 'data-camera': '' });
+  const drawings = makeArtwork(defs, camera, subjects, artwork, 'illustration-' + ++serial);
+  const initial = subjects.map((s, index) => {
+    const first = shots.find(shot => shot.subject === index || shot.other === index);
+    const entersLater = first?.action === 'reveal' || (first?.action === 'cutaway' && first.other === index);
+    return {
+      x: w * s.x / 100, y: h * s.y / 100, size: Math.min(w, h) * s.size / 100,
+      angle: 0, alpha: entersLater || artwork[index].type === 'unavailable' ? 0 : 1, left: 0, right: 1,
+    };
+  });
+  // For a drop already on a leaf, use the illustrated blade's actual rim
+  // as the point of contact. A raindrop drawn above the leaf stays airborne.
+  const falling = new Set(shots.filter(s => s.action === 'fall').map(s => s.subject));
+  const leaf = subjects.findIndex((s, i) => !falling.has(i) && /잎|leaf/iu.test(s.name));
+  if (leaf >= 0) {
+    const blade = initial[leaf], { box, rim } = drawings[leaf];
+    for (const shot of shots) {
+      if (shot.action !== 'fall' || shot.subject === leaf || !/물방울|빗방울|이슬|droplet/iu.test(subjects[shot.subject].name)) continue;
+      const drop = initial[shot.subject], ink = drawings[shot.subject].box;
+      if (drop.y < blade.y - h * .22) continue;
+      drop.size = Math.min(drop.size, .31 * blade.size * Math.max(box.width, box.height) / Math.max(1, ink.height));
+      drop.x = blade.x + (rim.x - 50) * blade.size / 100 - (ink.x + ink.width / 2 - 50) * drop.size / 100;
+      drop.y = blade.y + (rim.y - 50) * blade.size / 100 - (ink.y - 50) * drop.size / 100 - .025 * drop.size;
+    }
+  }
+  // Precompute the state at each cut so resizing, replaying and seeking do
+  // not depend on any frames having run previously.
+  let poses = initial, previousFrame;
+  const cuts = shots.map(input => {
+    const start = poses;
+    const shot = { ...input, establish: cueCount === 1 };
+    const vertical = shot.action === 'rise' || shot.action === 'fall';
+    if (vertical) {
+      const hero = start[shot.subject];
+      // Reserve actual travel even when the model located the prop near the
+      // edge. The fixed shot fits both ends before playback begins.
+      shot.distance = shot.action === 'fall' ? Math.max(h * .32, h * .87 - hero.y - hero.size / 2) :
+        -Math.max(h * .32, hero.y - hero.size / 2 - h * .12);
+      shot.drop = shot.action === 'fall' && /방울|빗물|droplet|raindrop/iu.test(subjects[shot.subject].name);
+    }
+    poses = poseAt(start, shot, 1);
+    const close = shot.action === 'detail' || shot.action === 'cutaway';
+    const visible = poses.flatMap((p, i) => p.alpha > 0 ? [i] : []);
+    const ids = close ? [shot.action === 'cutaway' ? shot.other : shot.subject] : visible;
+    let frame = framing(poses, drawings, ids.length ? ids : [shot.subject], w, h, close,
+      shot.action === 'turn' ? shot.subject : null);
+    if (vertical) {
+      frame = framing([...poses, start[shot.subject]], [...drawings, drawings[shot.subject]],
+        [...visible, poses.length], w, h, false);
+    } else if (shot.action === 'move') {
+      // Keep both ends of the journey visible, even if the travelling object
+      // occupies the same screen position as the receiver at the end.
+      Object.assign(frame, framing(start, drawings, [...new Set([...visible, shot.subject, shot.other])], w, h, false));
+    }
+    const from = vertical ? frame : previousFrame || (close ? framing(start, drawings, [shot.subject], w, h, false) : frame);
+    previousFrame = frame;
+    return { start, shot, frame, from };
+  });
+  for (let i = 1; i < cuts.length; i++) {
+    if (!['rise','fall'].includes(cuts[i].shot.action) || ['rise','fall'].includes(cuts[i - 1].shot.action)) continue;
+    cuts[i - 1].nextFrame = cuts[i].frame;
+  }
+
+  let lastCue = -1;
+  return (progress, reduced = false, bodyCue) => {
+    const position = clamp(Number.isFinite(progress) ? progress : 0) * cueCount;
+    const cue = Number.isInteger(bodyCue) && bodyCue >= 0 && bodyCue < cueCount ?
+      bodyCue : Math.min(cueCount - 1, Math.floor(position));
+    const { start, shot, from, frame, nextFrame } = cuts[cue];
+    const t = reduced ? 1 : clamp(position - cue);
+    const at = ease(t / .42);
+    let zoom = lerp(from.zoom, frame.zoom, at);
+    let cx = lerp(from.x, frame.x, at), cy = lerp(from.y, frame.y, at);
+    if (nextFrame) {
+      const widen = ease((t - .68) / .32);
+      zoom = lerp(zoom, nextFrame.zoom, widen);
+      cx = lerp(cx, nextFrame.x, widen); cy = lerp(cy, nextFrame.y, widen);
+    }
+    camera.setAttribute('transform', 'translate(' + (w * (compact ? .5 : .53)) + ' ' + (h * .55) +
+      ') scale(' + zoom + ') translate(' + -cx + ' ' + -cy + ')');
+    if (lastCue !== cue) {
+      for (const name of ['action', 'subject', 'other']) layer.setAttribute('data-' + name, shot[name]);
+      layer.setAttribute('data-cue', cue);
+      lastCue = cue;
+    }
+    poseAt(start, shot, t).forEach((pose, i) => {
+      const { prop, slice } = drawings[i];
+      const scale = pose.size / 100, stretch = pose.stretch || 1;
+      prop.setAttribute('transform', 'translate(' + pose.x + ' ' + pose.y + ') rotate(' + pose.angle +
+        ') scale(' + scale / stretch + ' ' + scale * stretch + ') translate(-50 -50)');
+      prop.setAttribute('opacity', pose.alpha);
+      slice.setAttribute('x', -8 + 116 * pose.left);
+      slice.setAttribute('width', 116 * Math.max(0, pose.right - pose.left));
+    });
+  };
+}
