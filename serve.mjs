@@ -4,6 +4,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { parseArgs, parseEnv } from 'node:util';
 import { localTranscriber } from './local-transcription/bridge.mjs';
+import { localJapaneseSpeech } from './local-speech/bridge.mjs';
 
 function runtimeConfig() {
   try {
@@ -62,6 +63,7 @@ const server = createServer(async (incoming, outgoing) => {
     const env = {};
     if (new URL(request.url).pathname.startsWith('/api/')) {
       Object.assign(env, runtimeConfig());
+      env.localJapaneseSpeech = localJapaneseSpeech();
       const peer = incoming.socket.remoteAddress?.replace(/^::ffff:/i, '') || '';
       if (peer === '::1' || peer.startsWith('127.')) env.localTranscribe = localTranscriber();
     }

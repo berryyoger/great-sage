@@ -1,9 +1,9 @@
 """Render the two dry, normal-speed Japanese cue markers with Praat PSOLA.
 
 Requires numpy and praat-parselmouth (0.4.7 used for the released files).
-Run python render-markers.py from any directory. opener.wav is the project's
-Supertonic F1 take. mon-take.wav is the 0.105–0.720 s excerpt of the project's
-Japanese TTS audition build/review-live/after-mon.mp3, decoded to 24 kHz PCM.
+Run python render-markers.py from any directory. Both originals are stock
+Supertonic 3 F1 takes (opener.wav: かい。 and mon-take.wav: もん。).
+Use --only mon to rebuild the question opening alone.
 """
 from pathlib import Path
 import argparse
@@ -18,12 +18,12 @@ RATE = 44100
 LEAD = 0.065
 # Relative positions in the original active span and offsets in semitones.
 # 解 keeps the short attack and slight lift on /a/, then releases into /i/.
-# 問 raises the nasal ending relative to the raw take's deep declarative fall.
+# 問 lifts the center of /o/ before releasing into the closing nasal.
 MARKERS = {
     "kai": ("opener.wav", 0.252, -13.0,
             [(0, 2.0), (.27, 2.0), (.50, 2.65), (.67, 2.45), (.84, 1.95), (1, 1.40)]),
     "mon": ("mon-take.wav", 0.290, -14.5,
-            [(0, 1.5), (.20, 1.1), (.36, .5), (.51, -.6), (.64, .15), (.81, 3), (1, 5)]),
+            [(0, 1.0), (.20, 1.45), (.38, 2.4), (.55, 2.75), (.67, 2.95), (.82, 3.6), (1, 3.2)]),
 }
 
 
@@ -131,9 +131,11 @@ def render(name):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=HERE.parents[2] / "assets")
-    output = parser.parse_args().output
+    parser.add_argument("--only", choices=MARKERS)
+    args = parser.parse_args()
+    output = args.output
     output.mkdir(parents=True, exist_ok=True)
-    for name in MARKERS:
+    for name in [args.only] if args.only else MARKERS:
         samples = render(name)
         with wave.open(str(output / (name + ".wav")), "wb") as writer:
             writer.setparams((1, 2, RATE, 0, "NONE", "not compressed"))

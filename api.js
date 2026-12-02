@@ -104,9 +104,10 @@ const OPENING_CUES = {
 };
 
 class ApiError extends Error {
-  constructor(status, message) {
+  constructor(status, message, code) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -164,7 +165,7 @@ async function readInput(request) {
 
 async function callOpenAI(path, payload, env, signal) {
   const key = env.OPENAI_API_KEY?.trim();
-  if (!key) throw new ApiError(503, '서버에 OpenAI API 키가 연결되어 있지 않습니다.');
+  if (!key) throw new ApiError(503, '서버에 OpenAI API 키가 연결되어 있지 않습니다.', 'missing_key');
   const multipart = payload instanceof FormData;
   const upstream = await fetch(API_ROOT + path, {
     method: 'POST',
@@ -251,15 +252,16 @@ async function ask(body, env, signal) {
     store: false,
   }, env, signal);
   const completion = (await response.json()).choices?.[0];
+  const reply = report => json({ ...formatReport(report), localJapaneseSpeech: typeof env.localJapaneseSpeech === 'function' });
   if (completion?.message?.refusal) {
-    return json(formatReport({
+    return reply({
       kind: 'answer', headline: '요청에 대한 안내', details: [],
       cues: [{ ja: 'そのご依頼にはお答えできません。', ko: '해당 요청에는 답변을 제공하기 어렵습니다.' }],
       scene: { type: 'focus', labels: ['응답 안내'] },
-    }));
+    });
   }
   if (completion?.finish_reason !== 'stop') throw new ApiError(502, '응답 작성을 마치지 못했습니다. 질문을 짧게 나누어 다시 시도해 주세요.');
-  return json(formatReport(JSON.parse(completion.message.content)));
+  return reply(JSON.parse(completion.message.content));
 }
 
 async function speak(body, env, signal) {
@@ -271,6 +273,11 @@ async function speak(body, env, signal) {
   const voice = env.OPENAI_TTS_VOICE || (legacyVoiceModel ? 'nova' : 'marin');
   const marker = language === 'ja' && /^(?:解|問|かい|もん)[。．.!！?？]*$/u.test(input);
   const speechText = marker ? (/^(?:解|かい)/u.test(input) ? 'かい。' : 'もん。') : input;
+  if (language === 'ja' && typeof env.localJapaneseSpeech === 'function') {
+    const result = await env.localJapaneseSpeech(speechText, signal);
+    if (result.error) throw new ApiError(result.status, result.error);
+    return new Response(result.bytes, { headers: { ...PRIVATE_HEADERS, 'Content-Type': 'audio/wav' } });
+  }
   const payload = { model, input: speechText, voice, response_format: 'mp3' };
   if (!legacyVoiceModel && language === 'ja') {
     if (marker) {
@@ -296,7 +303,7 @@ const AUDIO_CONTAINERS = {
 
 async function transcribe(request, env) {
   const local = typeof env.localTranscribe === 'function';
-  if (!local && !env.OPENAI_API_KEY?.trim()) throw new ApiError(503, '이 서버에 음성 인식이 연결되어 있지 않습니다.');
+  if (!local && !env.OPENAI_API_KEY?.trim()) throw new ApiError(503, '이 서버에 음성 인식이 연결되어 있지 않습니다.', 'missing_key');
   const contentType = request.headers.get('content-type') || '';
   if (!/^multipart\/form-data\s*;/i.test(contentType)) throw new ApiError(415, '녹음 파일을 첨부해 주세요.');
   const controller = new AbortController();
@@ -356,7 +363,8 @@ export async function handleApi(request, env) {
       if (request.method !== 'GET') return json({ error: 'GET 요청만 지원합니다.' }, 405, { Allow: 'GET' });
       const configured = Boolean(env.OPENAI_API_KEY?.trim());
       const transcription = typeof env.localTranscribe === 'function' ? 'local' : configured ? 'service' : 'none';
-      return json({ configured, transcription });
+      const japaneseSpeech = typeof env.localJapaneseSpeech === 'function' ? 'local' : configured ? 'service' : 'none';
+      return json({ configured, transcription, japaneseSpeech });
     }
     if (!['/api/ask', '/api/speak', '/api/transcribe'].includes(url.pathname)) return json({ error: '요청한 기능을 찾을 수 없습니다.' }, 404);
     if (request.method !== 'POST') return json({ error: 'POST 요청만 지원합니다.' }, 405, { Allow: 'POST' });
@@ -370,7 +378,12 @@ export async function handleApi(request, env) {
     if (url.pathname === '/api/ask') return await ask(body, env, request.signal);
     return await speak(body, env, request.signal);
   } catch (error) {
-    if (error instanceof ApiError) return json({ error: error.message, ...(!env.OPENAI_API_KEY?.trim() && error.status === 503 ? {code: 'missing_key'} : {}) }, error.status);
+    if (error instanceof ApiError) {
+      const problem = { error: error.message };
+      if (error.code) problem.code = error.code;
+      if (url.pathname === '/api/ask' && error.code === 'missing_key') problem.localJapaneseSpeech = typeof env.localJapaneseSpeech === 'function';
+      return json(problem, error.status);
+    }
     return json({ error: 'AI 서비스에 연결할 수 없거나 응답이 올바르지 않습니다. 다시 시도해 주세요.' }, 502);
   }
 }

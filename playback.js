@@ -396,7 +396,7 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
     return allowed;
   }
 
-  async function play({ cues, audioUrl, timings, duration, markerEnd, muted = false, signal, notBefore = 0 }) {
+  async function play({ cues, audioUrl, timings, duration, markerEnd, localJapaneseSpeech = false, muted = false, signal, notBefore = 0 }) {
     stop();
     if (signal?.aborted) return;
     const turn = {
@@ -432,8 +432,12 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
       turn.context = ctx;
       const ready = unlock();
       const audioSignal = turn.controller.signal;
+      // The local CPU renders two clauses at a time, each with a 30-second
+      // deadline. Later clauses may still be queued when the first pair finish.
+      const batches = Math.max(1, Math.ceil((cues.length - 1) / 2));
+      const speechTimeout = localJapaneseSpeech ? 30000 * batches + 2000 : SPEECH_AUDIO_TIMEOUT;
       const plan = await waitForPlan(loadPlan(ctx, audioSignal, cues, audioUrl, timings, markerEnd), audioSignal,
-        audioUrl ? LOCAL_AUDIO_TIMEOUT : SPEECH_AUDIO_TIMEOUT);
+        audioUrl ? LOCAL_AUDIO_TIMEOUT : speechTimeout);
       if (active !== turn) return;
       turn.plan = plan;
       await ready;

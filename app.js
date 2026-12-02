@@ -289,7 +289,7 @@ const deviceVoice = createDeviceVoice({
   },
 });
 
-function playReport(current, mode = current.localClock ? 'device' : 'service') {
+function playReport(current, mode = current.useDeviceVoice ? 'device' : 'service') {
   if (current !== turn || !current.report) return;
   listener.pause();
   player.stop();
@@ -299,14 +299,14 @@ function playReport(current, mode = current.localClock ? 'device' : 'service') {
   idle();
   text('subtitle', '');
   setPhase('preparing');
-  const { cues, audioUrl, timings, duration, markerEnd } = current.report;
+  const { cues, audioUrl, timings, duration, markerEnd, localJapaneseSpeech } = current.report;
   if (mode === 'device') {
     deviceVoice.play({cues,signal:current.controller.signal});
     return;
   }
   // Keep a short pause between accepting a question and starting the reply.
   const notBefore = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : current.acceptedAt + 330;
-  void player.play({ cues, audioUrl, timings, duration, markerEnd, notBefore, muted: mode === 'captions', signal: current.controller.signal });
+  void player.play({ cues, audioUrl, timings, duration, markerEnd, localJapaneseSpeech, notBefore, muted: mode === 'captions', signal: current.controller.signal });
 }
 
 const clockWords = /^(?:대현자(?:님)?|지금|현재|한국표준시|한국|서울|은|이|여기|시각|시간|몇|시|인지|야|예요|에요|인가요|입니까|알려|말해|줘|줄래|주세요|되었어|됐어|됐나요|[\s?.,!])+$/u;
@@ -325,7 +325,7 @@ async function ask(raw) {
   if (!question) return;
   resetTurn();
   listener.pause();
-  const current = { question, acceptedAt: performance.now(), controller: new AbortController(), report: null, localClock: false };
+  const current = { question, acceptedAt: performance.now(), controller: new AbortController(), report: null, useDeviceVoice: false };
   turn = current;
   idle();
   setPhase('thinking');
@@ -344,7 +344,8 @@ async function ask(raw) {
       else if (data.code === 'missing_key') {
         report = localClock(question);
         if (!report) throw new Error('자유 질문에 답하려면 서버에 OpenAI API 키를 연결해야 합니다. 지금은 일식의 원인이나 1킬로그램과 1,000그램의 무게를 물어볼 수 있습니다.');
-        current.localClock = true;
+        current.useDeviceVoice = !data.localJapaneseSpeech;
+        report.localJapaneseSpeech = Boolean(data.localJapaneseSpeech);
       } else throw new Error(data.error || '답변을 받지 못했습니다. 다시 시도해 주세요.');
     }
     if (current !== turn) return;
