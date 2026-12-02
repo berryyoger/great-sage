@@ -2,27 +2,36 @@ const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 
 const address = process.argv[2] || 'http://127.0.0.1:3000/';
-const captions = ['해.', '달이 태양과 지구 사이에 들어와', '햇빛을 가리기 때문입니다.'];
+const captions = ['해.', '달이 태양과 지구 사이에 들어와', '태양의 일부나 전부가 가려지기 때문입니다.'];
 
 async function checkViewport(browser, width, height) {
   const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'no-preference' });
   const errors = [];
+  const audioFiles = [];
   page.on('pageerror', error => errors.push(error.message));
+  page.on('response', response => {
+    const path = new URL(response.url()).pathname;
+    if (path === '/api/speak' || /^\/assets\/.*\.(mp3|wav)$/u.test(path)) audioFiles.push([path, response.status()]);
+  });
   try {
     await page.addInitScript(() => {
       const peaks = {};
-      const cueTimes = {};
+      const clipStarts = [];
+      const start = AudioBufferSourceNode.prototype.start;
+      AudioBufferSourceNode.prototype.start = function (when, offset, duration) {
+        if (Number.isFinite(duration)) clipStarts.push(when);
+        return start.apply(this, arguments);
+      };
       const sample = AnalyserNode.prototype.getFloatTimeDomainData;
       AnalyserNode.prototype.getFloatTimeDomainData = function (output) {
         sample.call(this, output);
         const caption = document.getElementById('subtitle')?.textContent;
         if (!caption) return;
-        if (cueTimes[caption] === undefined) cueTimes[caption] = this.context.currentTime;
         let power = 0;
         for (const value of output) power += value * value;
         peaks[caption] = Math.max(peaks[caption] || 0, Math.sqrt(power / output.length));
       };
-      window.playbackQA = { peaks, cueTimes, sceneChanges: 0 };
+      window.playbackQA = { peaks, clipStarts, sceneChanges: 0 };
     });
 
     await page.goto(address);
@@ -86,16 +95,41 @@ async function checkViewport(browser, width, height) {
     }
     await page.waitForFunction(() => document.body.dataset.view === 'idle' &&
       !document.getElementById('subtitle').textContent, undefined, { timeout: 15000 });
-    const { peaks, cueTimes, sceneChanges } = await page.evaluate(() => window.playbackQA);
+    const { peaks, clipStarts, sceneChanges } = await page.evaluate(() => window.playbackQA);
     for (const caption of captions) assert.ok(peaks[caption] > 0.004, 'No speech output for ' + caption);
-    const markerToBody = cueTimes[captions[1]] - cueTimes[captions[0]];
-    assert.ok(markerToBody > .80 && markerToBody < 1.18, 'Unexpected time from opening cue to body: ' + markerToBody);
+    assert.deepEqual(audioFiles.sort(), [
+      ['/assets/eclipse-condition.mp3', 200], ['/assets/eclipse-result.mp3', 200], ['/assets/kai.wav', 200],
+    ], 'The offline example must play its three local clips');
+    assert.equal(clipStarts.length, 3);
+    // All three clips have the same pre-roll. The first direct sound lasts
+    // 252 ms, followed by a 700 ms rest before the explanation begins.
+    const markerToBody = clipStarts[1] - clipStarts[0];
+    assert.ok(Math.abs(markerToBody - .952) < .01, 'Unexpected time from opening cue to body: ' + markerToBody);
     assert.ok(sceneChanges > 2, 'No changing eclipse illustration');
     assert.deepEqual(errors, [], 'Browser errors');
     return { viewport: width + '×' + height, cues, peakRms: peaks, markerToBody, sceneChanges, returnedToIdle: true };
   } finally {
     await page.close();
   }
+}
+
+async function checkMissingConclusion(browser) {
+  const page = await browser.newPage();
+  try {
+    await page.route('**/assets/eclipse-result.mp3', route => route.fulfill({ status: 404 }));
+    let speechCalls = 0;
+    page.on('request', request => { if (new URL(request.url()).pathname === '/api/speak') speechCalls++; });
+    await page.goto(address);
+    await page.locator('#text-toggle').click();
+    await page.locator('#input').fill('일식은 왜 일어나?');
+    const backup = page.waitForResponse(response => new URL(response.url()).pathname === '/assets/eclipse.mp3');
+    await page.locator('#input').press('Enter');
+    assert.equal((await backup).status(), 200);
+    // The earlier master says that the sunlight is blocked and has its own subtitle.
+    await page.locator('#subtitle').getByText('햇빛을 가리기 때문입니다.', { exact: true }).waitFor();
+    await page.waitForFunction(() => document.body.dataset.view === 'idle' && !document.getElementById('subtitle').textContent);
+    assert.equal(speechCalls, 0);
+  } finally { await page.close(); }
 }
 
 (async () => {
@@ -105,6 +139,8 @@ async function checkViewport(browser, width, height) {
     for (const [width, height] of [[1440,900],[390,844]]) {
       console.log(JSON.stringify(await checkViewport(browser, width, height)));
     }
+    await checkMissingConclusion(browser);
+    console.log('Offline fallback master and its original caption passed');
   } finally {
     await browser.close();
   }

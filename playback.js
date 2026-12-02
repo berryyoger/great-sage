@@ -1,12 +1,16 @@
 import { connectVoice, renderRoom, createMixLimiter, ROOM_TAIL } from './sound-design.js';
+import { shapePhraseEnding } from './phrase-ending.js';
 
 const CAPTION_HOLD = 0.50;
 const LOCAL_AUDIO_TIMEOUT = 8000;
 const SPEECH_AUDIO_TIMEOUT = 15000;
 const MARKER_PAUSE = 0.70;
-// The stock F1 take is shared by the preset masters and the standalone reply marker.
+// Older one-file masters contain an unpitched opening.
 const RECORDED_MARKER_RATE = 2 ** (2 / 12);
-const recordedOpening = { start: 0.065, end: 0.348 };
+const openings = {
+  '解。': { url: '/assets/kai.wav', start: 0.065, end: 0.3172 },
+  '問。': { url: '/assets/mon.wav', start: 0.065, end: 0.3551 },
+};
 
 function pauseAfter(cue, index) {
   return index === 0 && /^\s*(解|答|かい)[。．.！!?？\s]*$/u.test(cue.ja) ? MARKER_PAUSE : 0.20;
@@ -18,7 +22,9 @@ function mutedTiming(cues, timings, duration) {
     const start = timings?.[i] ?? next;
     const letters = [...(cue.ja || cue.ko)].filter(char => /[\p{L}\p{N}]/u.test(char)).length;
     const short = i === 0 && pauseAfter(cue, i) === MARKER_PAUSE;
-    const speech = short ? 0.28 : Math.max(0.7, letters / 6.4);
+    const opening = i === 0 && Object.hasOwn(openings, cue.ja) && openings[cue.ja];
+    const estimate = short ? 0.28 : Math.max(0.7, letters / 6.4);
+    const speech = cue.speechDuration ?? (opening ? opening.end - opening.start : estimate);
     next = start + speech + (i + 1 < cues.length ? pauseAfter(cue, i) : CAPTION_HOLD);
     return start;
   });
@@ -141,7 +147,8 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
 
   function finish(turn) {
     if (active !== turn) return;
-    onCue(turn.plan.starts.length - 1, 1, 1);
+    const last = turn.plan.starts.length - 1;
+    onCue(last, 1, 1, turn.plan.captions?.[last]);
     if (active !== turn) return;
     stop();
     onEnd();
@@ -173,7 +180,7 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
     const start = starts[turn.cue] ?? 0;
     const end = starts[turn.cue + 1] ?? duration;
     const withinCue = turn.cue < 0 ? 0 : Math.min(1, (elapsed - start) / Math.max(0.001, end - start));
-    onCue(turn.cue, Math.max(0, Math.min(1, elapsed / duration)), withinCue);
+    onCue(turn.cue, Math.max(0, Math.min(1, elapsed / duration)), withinCue, turn.plan.captions?.[turn.cue]);
     if (active === turn) sampleOutput(turn);
     if (active === turn) turn.frame = requestAnimationFrame(() => tick(turn));
   }
@@ -226,55 +233,66 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
     }
   }
 
-  async function loadPlan(ctx, signal, cues, audioUrl, timings, markerEnd) {
-    if (audioUrl) {
-      const buffer = await readAudio(ctx, audioUrl, { signal });
-      const starts = timings || mutedTiming(cues).starts;
-      if (starts.at(-1) >= buffer.duration) throw new Error('예시 음성과 자막 길이가 맞지 않습니다.');
-      return recordedPlan(starts, buffer.duration, markerEnd, buffer);
-    }
-    // Only the two fixed openings recur. Reuse their decoded audio in this
-    // player; response text and full reports never enter the cache.
+  async function loadSegments(ctx, signal, cues, bundled) {
     const segments = await Promise.all(cues.map(async (cue, index) => {
-      const opening = index === 0 && (cue.ja === '解。' || cue.ja === '問。');
-      if (opening && openingClips.has(cue.ja)) return openingClips.get(cue.ja);
-      if (opening && cue.ja === '解。') {
+      const opening = index === 0 && Object.hasOwn(openings, cue.ja) && openings[cue.ja];
+      if (opening) {
+        if (openingClips.has(cue.ja)) return openingClips.get(cue.ja);
         try {
-          const buffer = await readAudio(ctx, '/assets/kai.wav', { signal });
+          const buffer = await readAudio(ctx, opening.url, { signal });
           if (signal.aborted) throw signal.reason;
-          if (buffer.duration < recordedOpening.end) throw new Error('불완전한 시작 음성');
-          const segment = { buffer, span: recordedOpening, rate: RECORDED_MARKER_RATE, tail: buffer.duration - recordedOpening.end };
+          if (buffer.duration < opening.end) throw new Error('불완전한 시작 음성');
+          const segment = { buffer, span: opening };
           openingClips.set(cue.ja, segment);
           return segment;
         } catch (error) {
-          if (signal.aborted) throw error;
-          // The speech endpoint can still supply the marker if the asset is unavailable.
+          if (signal.aborted || bundled) throw error;
+          // General answers can synthesize a missing marker and retry its asset next turn.
         }
       }
-      const buffer = await readAudio(ctx, '/api/speak', {
+      const buffer = bundled ? await readAudio(ctx, cue.clip, { signal }) : await readAudio(ctx, '/api/speak', {
         method: 'POST', signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ spoken: cue.ja, language: 'ja' }),
       });
       if (signal.aborted) throw signal.reason;
-      const segment = { buffer, ...measureSpeech(buffer) };
-      // If the local 解 was temporarily unavailable, try it again next time.
-      if (opening && cue.ja === '問。') openingClips.set(cue.ja, segment);
-      return segment;
+      const { span, gain } = measureSpeech(buffer);
+      if (opening || /[、,，]$/u.test(cue.ja)) return { buffer, span, gain };
+      const question = /(?:[?？]|(?:です|ます|でした|ました|ません|しょう)か[。．.]?)[」』）]*$/u.test(cue.ja);
+      if (!question && index !== cues.length - 1) return { buffer, span, gain };
+      return { buffer: shapePhraseEnding(ctx, buffer, span, question ? 'question' : 'statement'), span, gain };
     }));
     if (signal.aborted) throw signal.reason;
     const starts = [];
     let onset = 0.065;
-    const clips = segments.map(({ buffer, span, rate = 1, gain, tail = 0.035 }, i) => {
-      const offset = Math.max(0, span.start - 0.022 * rate);
-      const end = Math.min(buffer.duration, span.end + tail);
+    const clips = segments.map(({ buffer, span, gain }, i) => {
+      const offset = Math.max(0, span.start - 0.022);
+      const end = Math.min(buffer.duration, span.end + 0.035);
       starts.push(onset);
-      const time = onset - (span.start - offset) / rate;
-      onset += (span.end - span.start) / rate;
+      const time = onset - (span.start - offset);
+      onset += span.end - span.start;
       if (i + 1 < segments.length) onset += pauseAfter(cues[i], i);
-      return { buffer, time, offset, length: end - offset, rate, gain };
+      return { buffer, time, offset, length: end - offset, gain };
     });
     return { starts, duration: onset + CAPTION_HOLD, clips };
+  }
+
+  async function loadPlan(ctx, signal, cues, audioUrl, timings, markerEnd) {
+    if (!audioUrl) return loadSegments(ctx, signal, cues, false);
+    if (cues.length > 1 && cues.slice(1).every(cue => cue.clip)) {
+      try {
+        return await loadSegments(ctx, signal, cues, true);
+      } catch (error) {
+        if (signal.aborted) throw error;
+        // The complete studio master also plays offline if a clip is missing.
+      }
+    }
+    const buffer = await readAudio(ctx, audioUrl, { signal });
+    const starts = timings || mutedTiming(cues).starts;
+    if (starts.at(-1) >= buffer.duration) throw new Error('예시 음성과 자막 길이가 맞지 않습니다.');
+    const plan = recordedPlan(starts, buffer.duration, markerEnd, buffer);
+    plan.captions = cues.map(cue => cue.masterCaption ?? cue.ko);
+    return plan;
   }
 
   function startSound(turn) {
@@ -371,8 +389,9 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
         duration = undefined;
       }
       if (muted) {
-        const timing = mutedTiming(cues, timings, duration);
-        turn.plan = recordedPlan(timing.starts, timing.duration, audioUrl ? markerEnd : null);
+        const timedClips = audioUrl && cues.length > 1 && cues.slice(1).every(cue => Number.isFinite(cue.speechDuration));
+        const timing = timedClips ? mutedTiming(cues) : mutedTiming(cues, timings, duration);
+        turn.plan = recordedPlan(timing.starts, timing.duration, audioUrl && !timedClips ? markerEnd : null);
         const now = performance.now();
         const startMs = Math.max(now, turn.notBefore);
         turn.startTime = startMs / 1000;

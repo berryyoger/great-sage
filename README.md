@@ -2,6 +2,8 @@
 
 한국어로 질문하면 일본어 음성과 한국어 자막으로 답하는 브라우저 앱입니다. 일식과 무게 비교 예시에는 음성과 애니메이션이 들어 있습니다.
 
+일식 답변은 첫 「解」, 원인을 설명하는 절, 마지막 판정으로 나누어 재생합니다. 비교 녹음은 0초에 이전 버전, 6.48초에 현재 버전이 시작됩니다. [일식 음성 전후 듣기](studio/authoring/voice/eclipse-sections-ab.mp3)
+
 ## 내 컴퓨터에서 실행
 
 Windows, macOS, Linux에서 Node.js 22 이상을 사용합니다. 앱 서버는 Node.js만 설치하면 실행할 수 있습니다. [Node.js 다운로드](https://nodejs.org/ko/download)

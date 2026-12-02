@@ -223,7 +223,7 @@ function measureCaption() {
 }
 new ResizeObserver(measureCaption).observe(subtitle);
 
-function paintCue(index, progress, withinCue) {
+function paintCue(index, progress, withinCue, caption) {
   // The playback clock reaches cue zero at speech onset. Keep the preparation
   // shot visible through decoding and the opening silence.
   if (!turn?.report || index < 0) return;
@@ -240,7 +240,7 @@ function paintCue(index, progress, withinCue) {
     const cue = turn.report.cues[index];
     const intro = index === 0 && /^(?:解|問|答|かい|もん)[。．.!?？]*$/u.test(cue?.ja.trim() || '');
     document.body.dataset.cue = intro ? 'intro' : 'body';
-    text('subtitle', cue?.ko || '');
+    text('subtitle', caption ?? cue?.ko ?? '');
     subtitle.scrollTop = 0;
     captionProgress = 0;
     measureCaption();
