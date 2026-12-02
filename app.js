@@ -1,7 +1,7 @@
 import { createWakeListener } from './voice.js';
 import { mountOrb } from './orb.js';
 import { mountStage } from './stage.js';
-import { matchPreset } from './presets.js';
+import { matchPreset, matchModelView } from './presets.js';
 import { createPlayer } from './playback.js';
 import { createDeviceVoice } from './device-voice.js';
 import { createQuestionRecorder } from './record-question.js';
@@ -41,6 +41,7 @@ let interacted = false;
 let micState = 'off';
 let phase = '';
 let turn = null;
+let lastModelReport = null;
 let lastCue = -1;
 let captionProgress = 0;
 let captionPageHeight = 0;
@@ -237,6 +238,12 @@ function paintCue(index, progress, withinCue, caption) {
   }
   if (index !== lastCue) {
     lastCue = index;
+    if (index > 0) {
+      const { scene, localJapaneseSpeech } = turn.report;
+      lastModelReport = scene?.type === 'model3d'
+        ? { scene, localJapaneseSpeech, view: scene.shots[index - 1]?.view }
+        : null;
+    }
     const cue = turn.report.cues[index];
     const intro = index === 0 && /^(?:解|問|答|かい|もん)[。．.!?？]*$/u.test(cue?.ja.trim() || '');
     document.body.dataset.cue = intro ? 'intro' : 'body';
@@ -332,7 +339,7 @@ async function ask(raw) {
   setPhase('thinking');
   let deadline;
   try {
-    let report = matchPreset(question);
+    let report = matchModelView(question, lastModelReport) || matchPreset(question);
     if (!report) {
       // A newly drawn illustration shares the answer request with the narration.
       deadline = setTimeout(() => current.controller.abort(new DOMException('Answer timed out','TimeoutError')), 60000);

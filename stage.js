@@ -3,9 +3,13 @@ import { buildDiagram } from './diagram.js';
 import { buildIllustration } from './illustration.js';
 import { buildPastryCutaway } from './pastry-cutaway.js';
 import { buildSoundCutaway } from './sound-cutaway.js';
+import { buildModel3D } from './model3d.js';
 
 const illustratedScenes = {
   illustration: { height: 480, build: buildIllustration },
+  model3d: { height: 480, build: buildModel3D },
+  quantity: { height: 460, build: buildQuantity },
+  contrast: { height: 460, build: buildContrast },
   'pastry-cutaway': { height: 460, build: (group, scene, compact) => buildPastryCutaway(group, compact, scene.shots) },
   'sound-cutaway': { height: 520, build: (group, scene, compact) => buildSoundCutaway(group, compact, scene.shots) },
 };
@@ -34,6 +38,8 @@ function sceneKey(scene) {
   const fields = [scene?.type, labelsFor(scene), scene?.cueCount, scene?.beats];
   if (scene?.type === 'diagram') fields.push(scene.nodes, scene.edges);
   if (Object.hasOwn(illustratedScenes, scene?.type)) fields.push(scene.subjects, scene.shots);
+  if (scene?.type === 'model3d') fields.push(scene.objects);
+  if (scene?.type === 'quantity' || scene?.type === 'contrast') fields.push(scene.unit, scene.entries);
   try { return JSON.stringify(fields); }
   catch { return null; }
 }
@@ -259,6 +265,81 @@ function buildSequence(root, labels, compact) {
   };
 }
 
+function buildContrast(group, scene, compact) {
+  const { entries, shots } = scene;
+  if (!Array.isArray(entries) || entries.length !== 2 || !entries.every(e =>
+    typeof e?.label === 'string' && e.label.trim() && typeof e.example === 'string' && e.example.trim())) return null;
+  const width = compact ? 310 : 241;
+  const excerpts = entries.map((entry, i) => {
+    const x = compact ? 46 : 150 + 278 * i;
+    const y = compact ? 134 + 141 * i : 169;
+    const row = append(group, 'g', { 'data-excerpt': i });
+    const accent = append(row,'path',{d:'M' + x + ' ' + (y - 28) + 'h32',stroke:'#ebcd98','stroke-width':2});
+    label(row, entry.label, x, y, width, 18, { anchor:'start',rows:2,weight:500,color:'#d9bd91' });
+    label(row, entry.example, x, y + 63, width, compact ? 21 : 23, { anchor:'start',rows:3,weight:500 });
+    return {row,accent};
+  });
+  return (progress, reduced, bodyCue) => {
+    const time = clamp(progress) * shots.length;
+    const cue = Math.max(0, Math.min(shots.length - 1, Number.isInteger(bodyCue) ? bodyCue : Math.floor(time)));
+    const selected = shots[cue]?.index;
+    const fraction = reduced ? 1 : smooth((time - cue) / .28);
+    excerpts.forEach(({row, accent}, index) => {
+      const active = selected === -1 || selected === index;
+      row.setAttribute('opacity', active ? 1 : .67);
+      accent.setAttribute('opacity', active ? .55 + .45 * fraction : .18);
+    });
+  };
+}
+
+function buildQuantity(group, scene, compact) {
+  const { entries, shots, unit } = scene;
+  if (typeof unit !== 'string' || !Array.isArray(entries) || entries.length < 2 || entries.length > 4 ||
+      !entries.every(item => typeof item?.label === 'string' && item.label.trim() && Number.isFinite(item.value)) ||
+      !shots.every(shot => Number.isInteger(shot?.index) && shot.index >= 0 && shot.index < entries.length)) return null;
+  const left = compact ? 28 : 158, right = compact ? 372 : 663;
+  const step = compact ? 72 : 67;
+  const startY = (compact ? 245 : 208) - (entries.length - 1) * step / 2;
+  const values = entries.map(item => item.value);
+  // Normalize first so even very large measurements share a finite zero baseline.
+  const magnitude = Math.max(...values.map(Math.abs)) || 1;
+  const ratios = values.map(value => value / magnitude);
+  const lo = Math.min(0, ...ratios), hi = Math.max(0, ...ratios);
+  const position = ratio => left + (right - left) * (ratio - lo) / (hi - lo || 1);
+  const zero = position(0);
+  const chart = append(group, 'g', { role: 'img', 'data-quantity': '',
+    'aria-label': entries.map(({label, value}) => label + ' ' + value + ' ' + unit).join(', ') });
+  const number = new Intl.NumberFormat('ko-KR', { maximumSignificantDigits: 14 });
+  const rows = entries.map(({label: name, value}, index) => {
+    const y = startY + index * step;
+    const row = append(chart, 'g', { 'data-entry': index });
+    const display = Math.abs(value) >= 1e12 || (value !== 0 && Math.abs(value) < .0001)
+      ? value.toExponential() : number.format(value);
+    label(row, name, left, y - 13, (right - left) * .57, compact ? 17 : 19,
+      { anchor: 'start', rows: 2, weight: 500 });
+    label(row, [display, unit].filter(Boolean).join(' '), right, y - 13, (right - left) * .40, compact ? 17 : 19,
+      { anchor: 'end', rows: 2, weight: 600 });
+    append(row, 'line', { x1: left, x2: right, y1: y + 14, y2: y + 14, stroke: '#373c43', 'stroke-width': 1 });
+    const bar = append(row, 'rect', { x: zero, y: y + 9, height: 10, width: 0 });
+    append(row, 'line', { x1: zero, x2: zero, y1: y + 6, y2: y + 22, stroke: '#e2d9c8', 'stroke-width': 1 });
+    return { bar, end: position(ratios[index]) };
+  });
+  return (progress, reduced, bodyCue) => {
+    const time = clamp(progress) * shots.length;
+    const cue = Number.isInteger(bodyCue) ? Math.max(0, Math.min(shots.length - 1, bodyCue)) :
+      Math.min(shots.length - 1, Math.floor(time));
+    const reveal = reduced ? 1 : smooth(time / .38);
+    const active = shots[cue].index;
+    rows.forEach(({bar, end}, i) => {
+      const delta = (end - zero) * reveal;
+      bar.setAttribute('x', String(zero + Math.min(0, delta)));
+      bar.setAttribute('width', String(Math.abs(delta)));
+      bar.setAttribute('fill', i === active ? '#e7c48e' : '#92abbd');
+    });
+    chart.setAttribute('data-active', active);
+  };
+}
+
 export function mountStage(svg) {
   const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
   svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
@@ -280,7 +361,7 @@ export function mountStage(svg) {
       if (cue !== lastCue) {
         group.setAttribute('data-cue', cue);
         const shot = scene.shots[cue];
-        group.setAttribute('data-action', typeof shot === 'string' ? shot : shot?.action || '');
+        group.setAttribute('data-action', typeof shot === 'string' ? shot : shot?.action || 'highlight');
         lastCue = cue;
       }
       tick(bodyPosition, reduced, cue);
@@ -317,6 +398,10 @@ export function mountStage(svg) {
         return;
       }
       group.replaceChildren();
+    }
+    if (illustration && !labels.length) {
+      const terms = scene.objects || scene.subjects || scene.entries;
+      if (Array.isArray(terms)) labels = labelsFor({ labels: terms.map(term => term?.name || term?.label) });
     }
     if (type === 'diagram') {
       if (compact) svg.setAttribute('viewBox', '0 0 400 544');

@@ -4,7 +4,8 @@ process.chdir(fileURLToPath(new URL('.', import.meta.url)));
 
 const resources = {};
 const scripts = ['app', 'orb', 'voice', 'presets', 'stage', 'scenes', 'celestial', 'diagram', 'semantic-symbol',
-  'illustration', 'illustration-materials', 'pastry-cutaway', 'sound-cutaway', 'playback', 'phrase-ending', 'sound-design', 'record-question', 'device-voice'];
+  'illustration', 'illustration-materials', 'pastry-cutaway', 'sound-cutaway', 'model3d', 'model3d-shapes',
+  'playback', 'phrase-ending', 'sound-design', 'record-question', 'device-voice'];
 for (const [file, type] of [
   ['index.html', 'text/html; charset=utf-8'], ['style.css', 'text/css; charset=utf-8'],
   ...scripts.map(name => [name + '.js', 'text/javascript; charset=utf-8']),
