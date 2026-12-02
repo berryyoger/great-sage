@@ -34,6 +34,47 @@ def active_span(samples):
     return int(active[0]), int(active[-1]) + 1
 
 
+def resonance_band(samples, edges):
+    # A smooth, zero-phase passband avoids displacing the existing vowel pulses.
+    pad = round(.060 * RATE)
+    padded = np.pad(samples, pad)
+    frequencies = np.fft.rfftfreq(len(padded), 1 / RATE)
+    opening = np.clip((frequencies - edges[0]) / (edges[1] - edges[0]), 0, 1)
+    closing = np.clip((edges[3] - frequencies) / (edges[3] - edges[2]), 0, 1)
+    window = np.sin(.5 * np.pi * opening) ** 2 * np.sin(.5 * np.pi * closing) ** 2
+    return np.fft.irfft(np.fft.rfft(padded) * window, n=len(padded))[pad:-pad]
+
+
+def reinforce_vowel(clip, name):
+    # Windows were aligned to these edited takes. Leave the /k/ burst and the
+    # opening and closing nasals of /moN/ completely dry.
+    if name == "kai":
+        times, presence_db, lower_db = (.129, .149, .263, .300), 1.8, -25
+    else:
+        times, presence_db, lower_db = (.149, .168, .236, .267), 1.2, -31
+    clock = np.arange(clip.size) / RATE
+    envelope = np.interp(clock, times, [0, 1, 1, 0], left=0, right=0)
+    envelope = .5 - .5 * np.cos(np.pi * envelope)
+
+    # Derive both layers from this marker. Only a narrow band of the lowered
+    # PSOLA copy reaches the mix, below the vowel formants and consonants.
+    sound = parselmouth.Sound(clip, RATE)
+    manipulation = call(sound, "To Manipulation", .005, 95, 365)
+    pitch = call(manipulation, "Extract pitch tier")
+    call(pitch, "Multiply frequencies", 0, sound.duration, .5)
+    call([manipulation, pitch], "Replace pitch tier")
+    run("random_initializeWithSeedUnsafelyButPredictably (581)")
+    lower = call(manipulation, "Get resynthesis (overlap-add)").values[0]
+    lower = resonance_band(lower, (62, 78, 131, 162))
+    core = resonance_band(clip, (125, 162, 243, 315))
+    rms_ratio = np.linalg.norm(clip * envelope) / np.linalg.norm(lower * envelope)
+    body = clip + envelope * core * (10 ** (presence_db / 20) - 1)
+    undertone = envelope * lower * rms_ratio * 10 ** (lower_db / 20)
+    # Both polarities have the same sub-band energy. Use the one that leaves
+    # the most peak headroom without running the consonant through a limiter.
+    return min((body + undertone, body - undertone), key=lambda x: np.max(np.abs(x)))
+
+
 def render(name):
     source, duration, target_db, curve = MARKERS[name]
     sound = parselmouth.Sound(str(HERE / source))
@@ -84,7 +125,7 @@ def render(name):
     fade = round(.004 * RATE)
     clip[:fade] *= np.linspace(0, 1, fade)
     clip[-fade:] *= np.linspace(1, 0, fade)
-    return clip
+    return reinforce_vowel(clip, name)
 
 
 def main():

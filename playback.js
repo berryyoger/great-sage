@@ -5,6 +5,7 @@ const CAPTION_HOLD = 0.50;
 const LOCAL_AUDIO_TIMEOUT = 8000;
 const SPEECH_AUDIO_TIMEOUT = 15000;
 const MARKER_PAUSE = 0.70;
+const STOP_FADE = 0.008;
 // Older one-file masters contain an unpitched opening.
 const RECORDED_MARKER_RATE = 2 ** (2 / 12);
 const openings = {
@@ -118,30 +119,56 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
   let active;
   const openingClips = new Map();
 
-  function release(turn) {
+  function release(turn, fade) {
     turn.controller.abort();
     turn.signal?.removeEventListener('abort', turn.cancel);
     clearTimeout(turn.endTimer);
     cancelAnimationFrame(turn.frame);
-    for (const source of turn.sources) {
-      source.onended = null;
-      try { source.stop(); } catch { /* It may already have finished. */ }
-      source.disconnect();
+    const ctx = turn.context;
+    const now = ctx?.currentTime ?? 0;
+    const fading = fade && turn.output && !turn.outputMuted &&
+      ctx.state === 'running' && now > turn.startTime;
+    const end = fading ? now + STOP_FADE : 0;
+    const clock = turn.sources.at(-1);
+    let watchdog;
+    function disconnect() {
+      clearTimeout(watchdog);
+      ctx?.removeEventListener('statechange', deviceChanged);
+      if (clock) clock.onended = null;
+      for (const source of turn.sources) source.disconnect();
+      for (const node of turn.effects) node.disconnect();
     }
-    for (const node of turn.effects) node.disconnect();
+    function deviceChanged() {
+      if (ctx.state !== 'running') disconnect();
+    }
+    if (fading) {
+      const gain = turn.output.gain;
+      const level = gain.value;
+      gain.cancelScheduledValues(now);
+      gain.setValueAtTime(level, now);
+      gain.linearRampToValueAtTime(0, end);
+      ctx.addEventListener('statechange', deviceChanged);
+      // A device that suspends or loses its end event must release the old graph.
+      watchdog = setTimeout(disconnect, 100);
+    }
+    for (const source of turn.sources) {
+      source.onended = fading && source === clock ? disconnect : null;
+      try { source.stop(end); } catch { /* It may already have finished. */ }
+    }
+    if (!fading) disconnect();
   }
 
-  function stop() {
+  function stop(fade = true) {
     if (!active) return;
     const turn = active;
     active = null;
-    release(turn);
+    release(turn, fade);
     onLevel?.(0);
   }
 
   function fail(turn, error) {
     if (active !== turn) return;
-    stop();
+    stop(false);
     onError(error?.message || '응답 음성을 재생하지 못했습니다.');
   }
 
@@ -150,7 +177,7 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
     const last = turn.plan.starts.length - 1;
     onCue(last, 1, 1, turn.plan.captions?.[last]);
     if (active !== turn) return;
-    stop();
+    stop(false);
     onEnd();
   }
 
@@ -274,7 +301,7 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
       if (i + 1 < segments.length) onset += pauseAfter(cues[i], i);
       return { buffer, time, offset, length: end - offset, gain };
     });
-    return { starts, duration: onset + CAPTION_HOLD, clips };
+    return { starts, speechEnd: onset, duration: onset + CAPTION_HOLD, clips };
   }
 
   async function loadPlan(ctx, signal, cues, audioUrl, timings, markerEnd) {
@@ -291,6 +318,7 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
     const starts = timings || mutedTiming(cues).starts;
     if (starts.at(-1) >= buffer.duration) throw new Error('예시 음성과 자막 길이가 맞지 않습니다.');
     const plan = recordedPlan(starts, buffer.duration, markerEnd, buffer);
+    plan.speechEnd = Math.max(plan.starts.at(-1), plan.duration - CAPTION_HOLD);
     plan.captions = cues.map(cue => cue.masterCaption ?? cue.ko);
     return plan;
   }
@@ -313,7 +341,9 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
       turn.effects.push(input, limiter, output);
       turn.output = output;
       impulse ??= renderRoom(context);
-      turn.effects.push(...connectVoice(context, input, limiter, impulse));
+      const lead = Math.max(0.025, (turn.notBefore - performance.now()) / 1000);
+      turn.startTime = context.currentTime + lead;
+      turn.effects.push(...connectVoice(context, input, limiter, impulse, turn.startTime, turn.plan, turn.opening));
       limiter.connect(output);
       if (onLevel) {
         const meter = context.createAnalyser();
@@ -323,8 +353,6 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
         turn.effects.push(meter);
         output.connect(meter).connect(context.destination);
       } else output.connect(context.destination);
-      const lead = Math.max(0.025, (turn.notBefore - performance.now()) / 1000);
-      turn.startTime = context.currentTime + lead;
       for (const clip of turn.plan.clips) {
         const source = context.createBufferSource();
         turn.sources.push(source);
@@ -381,6 +409,7 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
     signal?.addEventListener('abort', turn.cancel, { once: true });
     try {
       if (!Array.isArray(cues) || !cues.length) throw new Error('표시할 응답이 없습니다.');
+      turn.opening = cues[0].ja;
       if (timings != null && (!Array.isArray(timings) || timings.length !== cues.length || timings.some((t, i) =>
         !Number.isFinite(t) || t < 0 || (i > 0 && t < timings[i - 1])))) {
         if (!muted) throw new Error('예시 응답의 자막 시간을 읽지 못했습니다.');
