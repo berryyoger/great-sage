@@ -3,22 +3,24 @@ import { fileURLToPath } from 'node:url';
 process.chdir(fileURLToPath(new URL('.', import.meta.url)));
 
 const resources = {};
-const scripts = ['app', 'orb', 'voice', 'presets', 'stage', 'scenes', 'celestial', 'diagram', 'playback', 'record-question', 'device-voice'];
+const scripts = ['app', 'orb', 'voice', 'presets', 'stage', 'scenes', 'celestial', 'diagram', 'playback', 'sound-design', 'record-question', 'device-voice'];
 for (const [file, type] of [
   ['index.html', 'text/html; charset=utf-8'], ['style.css', 'text/css; charset=utf-8'],
   ...scripts.map(name => [name + '.js', 'text/javascript; charset=utf-8']),
 ]) {
   resources[file === 'index.html' ? '/' : '/' + file] = {type, text:await readFile(file,'utf8')};
 }
-const media = {mp3:'audio/mpeg', svg:'image/svg+xml', zip:'application/zip'};
-for (const file of await readdir('assets')) {
+const media = {mp3:'audio/mpeg', svg:'image/svg+xml', zip:'application/zip', png:'image/png'};
+async function includeAsset(directory, file) {
   const type = media[file.split('.').pop()];
   if (!type) throw new Error('Unsupported asset: ' + file);
-  const bytes = await readFile('assets/' + file);
+  const bytes = await readFile(directory + '/' + file);
   resources['/assets/' + file] = type === 'image/svg+xml'
     ? { type, text:bytes.toString('utf8') }
     : { type, data:bytes.toString('base64'), size:bytes.byteLength };
 }
+for (const file of await readdir('assets')) await includeAsset('assets', file);
+for (const file of ['sun.png', 'moon.png', 'earth.png']) await includeAsset('studio/authoring/film/assets', file);
 
 function serveResource(request, path) {
   const asset = Object.hasOwn(resources, path) && resources[path];

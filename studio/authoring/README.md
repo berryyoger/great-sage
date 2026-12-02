@@ -1,5 +1,7 @@
 # 데스크톱 보조 제작 원본
 
+[현재 앱의 일식 답변 시연](film/eclipse-anime-preview.mp4)은 질문 입력부터 마지막 한국어 자막까지 브라우저 화면과 일본어 음성을 함께 녹화한 10.7초 영상이다.
+
 ## 두 질문 영상
 
 완성 영상 question-to-answer.mp4의 편집용 소스는 film/에 있다. film.js에는 일식·저울 장면과 한국어 자막이 들어 있고 render-film.cjs의 meta는 두 질문과 답변의 시작 시각을 정한다. question-eclipse.wav와 question-weight.wav는 원래 편집에 사용한 한국어 질문 트랙이다. 일본어 답변은 사이트의 assets/eclipse.mp3, assets/weight.mp3를 사용한다. 원본 한국어 글꼴을 사용하려면 Noto Sans CJK KR과 Noto Serif CJK KR을 설치한다.
@@ -20,11 +22,34 @@ film/assets에는 원래 영화에 사용한 태양·지구·달 이미지가 �
 
 ## 음성 편집
 
+웹에서 재생하는 일본어 답변은 합성 음성이다. 애니메이션 1기 11화의 「解」와 본문 사이 약 0.70초의 쉼, 23화의 결과 보고와 확인 질문을 발화별 연출의 기준으로 삼았다. 시각은 각 회차의 정식 일본어 미리보기 시작 기준이다. [원작 장면과 출처](reference/장면근거.md)
+
+11화의 「解」와 브라우저의 일식 답변을 같은 대역에서 측정했다. 안정된 모음의 기본주파수 중앙값은 원작 약 212Hz, 앱 약 213Hz였다. 좌우 차 성분이 가운데 성분에 이어 올라오는 시간은 106ms와 108ms였다. 방송 믹스에는 대사와 배경음이 함께 들어 있다. [비교 파형](voice/anime-voice-comparison.png) · [측정 스크립트](voice/compare-anime.py)
+
+### 이전 애드온 음향 비교
+
+당시 시안은 [Minecraft Great Sage 0.0.7.1 배포본](https://modrinth.com/mod/great-sage/version/rBHjJbyA)의 답변 첫말 「解」와 같은 대사를 비교해 조정했다. JAR의 `assets/greatsage/sounds.json`에서 `voice.kai`가 가리키는 파일은 `assets/greatsage/sounds/voice/kai.ogg`다. 애드온은 이 파일을 한 번 재생하며 시작 차임은 별도 음원이다. 추출한 원본의 SHA-256은 `98ae9938d9953e5006fcbc4ca8744f87574d8d2fe1dc36f67268a19560144b1e`다. [제작자의 음성 마커 설명](https://wiki.astrosmp.fr/en/great-sage/sage-menu)
+
+[원본·조정 전·조정 후 파형](voice/addon-voice-comparison.png)은 원본을 Chromium으로 디코딩한 WAV와, 같은 브라우저에서 앱의 피치 처리·필터·리버브·리미터를 거친 일식 답변의 「解」 음성만 비교한다. 세 파일의 샘플레이트는 48kHz다. 각각 10ms RMS의 최댓값을 기준으로 레벨을 맞추고 2ms마다 측정한다. 시간 0은 처음 −20dB를 넘긴 시각이다. 말끝 감쇠는 마지막 −20dB와 −50dB 통과 시각의 차이다. 원본에는 발성과 효과가 함께 들어 있다. [측정 및 도표 생성 스크립트](voice/compare-addon.py)
+
+같은 「解」에서 −20→−50dB 감쇠는 애드온 124ms, 이전 긴 잔향 814ms, 애드온 시안 118ms였다. 발화 시작 후 마지막 −60dB 통과는 각각 576ms, 1,850ms, 572ms였다. 기존에 164ms, 293ms, 447ms에서 강했던 반복을 줄였다. 애드온 녹음에서 개별 에코의 정확한 도착 시각은 식별하지 못했다.
+
+이전의 긴 홀 리버브 실험은 [일식 본문 파형](voice/reverb-comparison.png)과 [마지막 구절 전후 오디오](voice/eclipse-reverb-ab.wav)에 기록했다. 이 자료는 애드온 원본에 맞추기 전의 믹스다.
+
 voice/의 WAV 다섯 개는 프로젝트에서 [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) F1 기본 음성으로 생성한 일본어 원래 테이크다. 공통 첫말은 opener.wav, 각 답변의 첫째·둘째 문장은 eclipse-first/last와 weight-first/last다. 이 WAV는 잔향·박자 편집 전 원음이므로 최종 MP3와 재생 시간이 다르다. weight-cues.json은 최종 저울 답변의 한국어 자막과 일본어 구절 시각이다. 일식 답변의 실제 타이밍과 잔향 측정은 기존 제작물 voice-ja-context-analysis.json에서 확인할 수 있다.
 
 ## 장면 조사
 
-reference/장면근거.md에 TV 1기 11화와 23화의 관찰 내용과 정식 출처를 정리했다.
+[장면 근거](reference/장면근거.md)에 제공된 영상 네 편의 구간, TV 1기 1·11·23화의 관찰 내용과 출처를 정리했다.
+
+## 로컬 재생 QA
+
+프로젝트 루트에서 서버를 실행한 뒤 `npm run qa`로 1440×900 및 390×844의 격리된 Chrome 창에서 일식 질문을 재생한다. 음성 단위별 실제 출력 레벨, 한국어 자막 글자 경계, 장면 변화, 초기 화면 복귀를 점검한다. 다른 포트는 `npm run qa -- http://127.0.0.1:3100/`처럼 지정한다. 검사에는 Playwright와 Chrome이 필요하다. 이 데스크톱의 PowerShell에서는 아래 명령으로 번들 Playwright를 사용할 수 있다. 다른 Chromium을 사용하려면 `CHROMIUM_PATH`에 실행 파일 경로를 지정한다.
+
+```powershell
+$env:NODE_PATH = Join-Path $env:USERPROFILE '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules'
+npm run qa
+```
 
 ## 일본어 구절 속도와 잔향 다시 만들기
 

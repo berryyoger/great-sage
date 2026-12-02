@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "node serve.mjs",
-    "build": "node build.mjs"
+    "build": "node build.mjs",
+    "qa": "node studio/authoring/qa-playback.cjs"
   },
   "engines": {
     "node": ">=22"

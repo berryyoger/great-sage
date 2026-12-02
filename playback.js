@@ -1,12 +1,14 @@
-const ROOM_DECAY = 0.42;
-const ROOM_PREDELAY = 0.019;
-const ROOM_TAIL = ROOM_PREDELAY + ROOM_DECAY + 0.06;
-const WET_GAIN = 10 ** (-15 / 20);
+import { connectVoice, renderRoom, createMixLimiter, ROOM_TAIL } from './sound-design.js';
+
+const CAPTION_HOLD = 0.50;
 const LOCAL_AUDIO_TIMEOUT = 8000;
 const SPEECH_AUDIO_TIMEOUT = 15000;
+const MARKER_PAUSE = 0.70;
+// Only the two recorded F1 markers share this take (~189 Hz before adjustment).
+const RECORDED_MARKER_RATE = 2 ** (2 / 12);
 
 function pauseAfter(cue, index) {
-  return index === 0 && /^\s*(解|答|かい)[。．.！!?？\s]*$/u.test(cue.ja) ? 0.60 : 0.20;
+  return index === 0 && /^\s*(解|答|かい)[。．.！!?？\s]*$/u.test(cue.ja) ? MARKER_PAUSE : 0.20;
 }
 
 function mutedTiming(cues, timings, duration) {
@@ -14,12 +16,32 @@ function mutedTiming(cues, timings, duration) {
   const starts = cues.map((cue, i) => {
     const start = timings?.[i] ?? next;
     const letters = [...(cue.ja || cue.ko)].filter(char => /[\p{L}\p{N}]/u.test(char)).length;
-    const short = i === 0 && pauseAfter(cue, i) === 0.60;
+    const short = i === 0 && pauseAfter(cue, i) === MARKER_PAUSE;
     const speech = short ? 0.28 : Math.max(0.7, letters / 6.4);
-    next = start + speech + (i + 1 < cues.length ? pauseAfter(cue, i) : ROOM_TAIL);
+    next = start + speech + (i + 1 < cues.length ? pauseAfter(cue, i) : CAPTION_HOLD);
     return start;
   });
   return { starts, duration: Number.isFinite(duration) && duration > starts.at(-1) ? duration : next };
+}
+
+// Split the recorded master inside its quiet gap. Moving the body as a unit
+// preserves its internal edit and its subtitle clock without a second MP3 encode.
+function recordedPlan(starts, duration, markerEnd, buffer = null) {
+  if (!(markerEnd > starts[0] && markerEnd < starts[1])) {
+    return { starts, duration, clips: buffer ? [{ buffer, time: 0, offset: 0, length: duration }] : [] };
+  }
+  const markerLength = (markerEnd - starts[0]) / RECORDED_MARKER_RATE;
+  const shift = starts[0] + markerLength + MARKER_PAUSE - starts[1];
+  const split = (markerEnd + starts[1]) / 2;
+  const lead = starts[0] * (1 - 1 / RECORDED_MARKER_RATE);
+  return {
+    starts: starts.map((time, index) => index === 0 ? time : time + shift),
+    duration: duration + shift,
+    clips: buffer ? [
+      { buffer, time: lead, offset: 0, length: split, rate: RECORDED_MARKER_RATE },
+      { buffer, time: split + shift, offset: split, length: duration - split },
+    ] : [],
+  };
 }
 
 // Measure the onset in each synthesized clip so the caption follows the voice,
@@ -39,29 +61,6 @@ function speechSpan(buffer) {
   }
   if (first < 0) throw new Error('음성에서 발화 구간을 찾을 수 없습니다.');
   return { start: first / buffer.sampleRate, end: last / buffer.sampleRate };
-}
-
-function makeRoom(context) {
-  const rate = context.sampleRate;
-  const impulse = context.createBuffer(2, Math.ceil(rate * ROOM_TAIL), rate);
-  const delay = Math.round(rate * ROOM_PREDELAY);
-  for (let ch = 0; ch < 2; ch++) {
-    const channel = impulse.getChannelData(ch);
-    let random = 5399 + ch * 1321;
-    let smooth = 0;
-    let energy = 0;
-    for (let i = delay; i < channel.length; i++) {
-      random = (Math.imul(random, 1664525) + 1013904223) >>> 0;
-      smooth += 0.44 * (random / 2147483648 - 1 - smooth);
-      const t = (i - delay) / rate;
-      channel[i] = smooth * Math.min(1, t / 0.015) * 10 ** (-3 * t / ROOM_DECAY);
-    }
-    channel[delay] += 1.6;
-    for (const v of channel) energy += v * v;
-    const scale = 1 / Math.sqrt(energy);
-    for (let i = delay; i < channel.length; i++) channel[i] *= scale;
-  }
-  return impulse;
 }
 
 async function readAudio(context, url, options) {
@@ -213,12 +212,12 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
     }
   }
 
-  async function loadPlan(ctx, signal, cues, audioUrl, timings) {
+  async function loadPlan(ctx, signal, cues, audioUrl, timings, markerEnd) {
     if (audioUrl) {
       const buffer = await readAudio(ctx, audioUrl, { signal });
       const starts = timings || mutedTiming(cues).starts;
       if (starts.at(-1) >= buffer.duration) throw new Error('예시 음성과 자막 길이가 맞지 않습니다.');
-      return { starts, duration: buffer.duration, clips: [{ buffer, time: 0, offset: 0, length: buffer.duration }] };
+      return recordedPlan(starts, buffer.duration, markerEnd, buffer);
     }
     // Only the two fixed openings recur. Reuse their checked audio in this
     // player; response text and full reports never enter the cache.
@@ -247,7 +246,7 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
       if (i + 1 < segments.length) onset += pauseAfter(cues[i], i);
       return { buffer, time, offset, length: end - offset };
     });
-    return { starts, duration: onset + ROOM_TAIL, clips, reverb: true };
+    return { starts, duration: onset + CAPTION_HOLD, clips };
   }
 
   function startSound(turn) {
@@ -263,10 +262,13 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
     turn.blocked = false;
     try {
       const input = context.createGain();
+      const limiter = createMixLimiter(context);
       const output = context.createGain();
-      turn.effects.push(input, output);
+      turn.effects.push(input, limiter, output);
       turn.output = output;
-      input.connect(output);
+      impulse ??= renderRoom(context);
+      turn.effects.push(...connectVoice(context, input, limiter, impulse));
+      limiter.connect(output);
       if (onLevel) {
         const meter = context.createAnalyser();
         meter.fftSize = 512;
@@ -275,21 +277,13 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
         turn.effects.push(meter);
         output.connect(meter).connect(context.destination);
       } else output.connect(context.destination);
-      if (turn.plan.reverb) {
-        const room = context.createConvolver();
-        const wet = context.createGain();
-        turn.effects.push(room, wet);
-        room.normalize = false;
-        room.buffer = impulse ??= makeRoom(context);
-        wet.gain.value = WET_GAIN;
-        input.connect(room).connect(wet).connect(output);
-      }
       const lead = Math.max(0.025, (turn.notBefore - performance.now()) / 1000);
       turn.startTime = context.currentTime + lead;
       for (const clip of turn.plan.clips) {
         const source = context.createBufferSource();
         turn.sources.push(source);
         source.buffer = clip.buffer;
+        source.playbackRate.value = clip.rate ?? 1;
         source.connect(input);
         source.start(turn.startTime + clip.time, clip.offset, clip.length);
       }
@@ -299,7 +293,9 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
       end.buffer = context.createBuffer(1, 1, context.sampleRate);
       end.connect(context.destination);
       end.onended = () => finish(turn);
-      end.start(turn.startTime + turn.plan.duration);
+      const last = turn.plan.clips.at(-1);
+      const release = Math.max(turn.plan.duration, last.time + last.length / (last.rate ?? 1) + ROOM_TAIL);
+      end.start(turn.startTime + release);
       tick(turn);
     } catch (error) {
       fail(turn, error);
@@ -320,7 +316,7 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
     return allowed;
   }
 
-  async function play({ cues, audioUrl, timings, duration, muted = false, signal, notBefore = 0 }) {
+  async function play({ cues, audioUrl, timings, duration, markerEnd, muted = false, signal, notBefore = 0 }) {
     stop();
     if (signal?.aborted) return;
     const turn = {
@@ -341,7 +337,8 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
         duration = undefined;
       }
       if (muted) {
-        turn.plan = mutedTiming(cues, timings, duration);
+        const timing = mutedTiming(cues, timings, duration);
+        turn.plan = recordedPlan(timing.starts, timing.duration, audioUrl ? markerEnd : null);
         const now = performance.now();
         const startMs = Math.max(now, turn.notBefore);
         turn.startTime = startMs / 1000;
@@ -353,7 +350,7 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
       turn.context = ctx;
       const ready = unlock();
       const audioSignal = turn.controller.signal;
-      const plan = await waitForPlan(loadPlan(ctx, audioSignal, cues, audioUrl, timings), audioSignal,
+      const plan = await waitForPlan(loadPlan(ctx, audioSignal, cues, audioUrl, timings, markerEnd), audioSignal,
         audioUrl ? LOCAL_AUDIO_TIMEOUT : SPEECH_AUDIO_TIMEOUT);
       if (active !== turn) return;
       turn.plan = plan;

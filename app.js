@@ -12,6 +12,7 @@ const stage = mountStage(el('stage'));
 const sessionKey = 'sage:turns:1';
 const micKey = 'sage:mic';
 const sage = el('sage');
+const subtitle = el('subtitle');
 const form = el('form');
 const input = el('input');
 const recordButton = el('record-fallback');
@@ -39,6 +40,11 @@ let micState = 'off';
 let phase = '';
 let turn = null;
 let lastCue = -1;
+let captionProgress = 0;
+let captionPageHeight = 0;
+let captionPageCount = 1;
+let captionMaxScroll = 0;
+let visibleCaptionPage = -1;
 let returnTimer;
 let feedbackTimer;
 let inputRevision = 0;
@@ -163,9 +169,28 @@ function closeInput(focusSage = true) {
   recordButton.hidden = true;
   if (focusSage) sage.focus({ preventScroll: true });
 }
+function showCaptionPage(progress) {
+  captionProgress = progress;
+  if (captionPageCount <= 1) return;
+  const page = Math.min(Math.floor(progress * captionPageCount), captionPageCount - 1);
+  if (page === visibleCaptionPage) return;
+  subtitle.scrollTop = Math.min(page * captionPageHeight, captionMaxScroll);
+  visibleCaptionPage = page;
+}
+
+function measureCaption() {
+  captionPageHeight = subtitle.clientHeight;
+  const height = subtitle.scrollHeight;
+  captionPageCount = captionPageHeight ? Math.ceil((height - 1) / captionPageHeight) : 1;
+  captionMaxScroll = Math.max(0, height - captionPageHeight);
+  visibleCaptionPage = -1;
+  showCaptionPage(captionProgress);
+}
+new ResizeObserver(measureCaption).observe(subtitle);
+
 function paintCue(index, progress, withinCue) {
   // The playback clock reaches cue zero at speech onset. Keep the preparation
-  // signal visible through network, decoding and the opening silence.
+  // shot visible through decoding and the opening silence.
   if (!turn?.report || index < 0) return;
   if (phase === 'preparing' || phase === 'blocked') {
     if (phase === 'blocked') {
@@ -181,11 +206,14 @@ function paintCue(index, progress, withinCue) {
     const intro = index === 0 && /^(?:解|問|答|かい|もん)[。．.!?？]*$/u.test(cue?.ja.trim() || '');
     document.body.dataset.cue = intro ? 'intro' : 'body';
     text('subtitle', cue?.ko || '');
+    subtitle.scrollTop = 0;
+    captionProgress = 0;
+    measureCaption();
   }
-  if (document.body.dataset.cue === 'intro') return;
+  showCaptionPage(withinCue);
   // Cue zero is the answer marker. Diagram nodes refer to the spoken body cues.
   const bodyCues = Math.max(1, turn.report.cues.length - 1);
-  const bodyProgress = Math.max(0, (index - 1 + withinCue) / bodyCues);
+  const bodyProgress = index === 0 ? 0 : Math.max(0, (index - 1 + withinCue) / bodyCues);
   stage.show(turn.report.scene, progress, bodyProgress);
 }
 
@@ -236,15 +264,14 @@ function playReport(current, mode = current.localClock ? 'device' : 'service') {
   idle();
   text('subtitle', '');
   setPhase('preparing');
-  const { cues, audioUrl, timings, duration } = current.report;
+  const { cues, audioUrl, timings, duration, markerEnd } = current.report;
   if (mode === 'device') {
     deviceVoice.play({cues,signal:current.controller.signal});
     return;
   }
-  // A fast local answer still gets one contraction before its opening glyph.
-  // Network, synthesis and decoding all run during that beat.
+  // Keep a short pause between accepting a question and starting the reply.
   const notBefore = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : current.acceptedAt + 330;
-  void player.play({ cues, audioUrl, timings, duration, notBefore, muted: mode === 'captions', signal: current.controller.signal });
+  void player.play({ cues, audioUrl, timings, duration, markerEnd, notBefore, muted: mode === 'captions', signal: current.controller.signal });
 }
 
 const clockWords = /^(?:대현자(?:님)?|지금|현재|한국표준시|한국|서울|은|이|여기|시각|시간|몇|시|인지|야|예요|에요|인가요|입니까|알려|말해|줘|줄래|주세요|되었어|됐어|됐나요|[\s?.,!])+$/u;
@@ -288,7 +315,6 @@ async function ask(raw) {
     if (current !== turn) return;
     if (!report?.cues?.length || !report.scene) throw new Error('응답 형식을 읽을 수 없습니다. 다시 시도해 주세요.');
     current.report = report;
-    text('mark', report.kind === 'clarify' ? '問' : '解');
     history = [...history, { question, answer: report.spoken }].slice(-6);
     save('sessionStorage', sessionKey, history);
     playReport(current);
@@ -408,6 +434,28 @@ sage.addEventListener('click', () => {
   save('localStorage', micKey, micOn);
   render();
 });
+
+const fullscreenToggle = el('fullscreen-toggle');
+if (document.fullscreenEnabled) {
+  fullscreenToggle.hidden = false;
+  const syncFullscreen = () => {
+    const expanded = Boolean(document.fullscreenElement);
+    const label = expanded ? '전체 화면 종료' : '전체 화면으로 보기';
+    fullscreenToggle.setAttribute('aria-pressed', String(expanded));
+    fullscreenToggle.setAttribute('aria-label', label);
+    fullscreenToggle.title = label;
+  };
+  document.addEventListener('fullscreenchange', syncFullscreen);
+  syncFullscreen();
+  fullscreenToggle.addEventListener('click', async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch {
+      notice('이 창에서는 전체 화면으로 전환할 수 없습니다.');
+    }
+  });
+}
 
 form.addEventListener('submit', event => {
   event.preventDefault();

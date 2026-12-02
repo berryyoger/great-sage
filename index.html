@@ -9,16 +9,16 @@
 </head>
 <body data-view="idle" data-state="off">
   <main aria-label="대현자">
-    <p class="sr-only" id="guide">중앙의 원을 누르면 마이크를 켤 수 있습니다. “대현자”라고 부른 뒤 질문하세요. 키보드에서 슬래시를 누르면 글로 질문할 수 있습니다. 답변은 일본어 AI 합성 음성과 한국어 자막으로 재생됩니다.</p>
+    <canvas id="thought-field" aria-hidden="true"></canvas>
+    <p class="sr-only" id="guide">중앙의 표식을 누르면 마이크를 켤 수 있습니다. “대현자”라고 부른 뒤 질문하세요. 키보드에서 슬래시를 누르면 글로 질문할 수 있습니다. 답변은 일본어 AI 합성 음성과 한국어 자막으로 재생됩니다.</p>
     <p class="sr-only" id="phase-announcement" role="status" aria-atomic="true"></p>
     <button id="sage" type="button" aria-label="대현자 마이크 켜기" aria-describedby="guide">
       <span class="presence" aria-hidden="true">
-        <svg id="orb" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" focusable="false"></svg>
-        <span id="mark"></span>
+        <img id="orb" src="/assets/sage.svg" alt="" draggable="false">
       </span>
       <svg id="stage" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 400" hidden aria-hidden="true" focusable="false"></svg>
-      <span id="subtitle" aria-live="polite" aria-atomic="true"></span>
     </button>
+    <span id="subtitle" aria-live="polite" aria-atomic="true"></span>
     <div class="prompt">
       <p id="heard" hidden dir="auto"></p>
       <p id="feedback" aria-live="polite" aria-atomic="true"></p>
@@ -28,6 +28,7 @@
         <a id="open-standalone" href="/" target="_blank" rel="noopener" hidden>새 탭에서 마이크 사용하기</a>
       </form>
     </div>
+    <button id="fullscreen-toggle" type="button" aria-label="전체 화면으로 보기" aria-pressed="false" title="전체 화면으로 보기" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path class="expand" d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/><path class="contract" d="M4 9h5V4m11 5h-5V4M9 20v-5H4m11 5v-5h5"/></svg></button>
   </main>
   <script type="module" src="/app.js"></script>
 </body>

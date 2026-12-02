@@ -71,6 +71,8 @@ export function createDeviceVoice({ onCue, onEnd, onError }) {
       utterance = new globalThis.SpeechSynthesisUtterance(text);
       utterance.voice = turn.voice;
       utterance.lang = turn.voice.lang;
+      utterance.pitch = 1;
+      utterance.rate = 1.02;
       turn.utterance = utterance;
       const isCurrent = () => active === turn && turn.utterance === utterance;
       let started = false;
@@ -124,7 +126,7 @@ export function createDeviceVoice({ onCue, onEnd, onError }) {
         if (partIndex + 1 < cue.parts.length) {
           turn.timer = setTimeout(() => speak(turn, index, partIndex + 1, offset + text.length), 0);
         } else if (index + 1 < turn.cues.length) {
-          turn.timer = setTimeout(() => speak(turn, index + 1, 0, 0), cue.marker ? 600 : 180);
+          turn.timer = setTimeout(() => speak(turn, index + 1, 0, 0), cue.marker ? 700 : 180);
         } else {
           release(turn, false);
           onEnd();

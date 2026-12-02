@@ -234,6 +234,70 @@ function moon(defs, plate, id) {
 
 const painters = { earth, sun, moon };
 
+// Bake the angular detail once; only exposure, the camera and the foreground
+// lunar limb move during the shot. A narrow bright base feeds curved streamers.
+async function bakeCorona(doc) {
+  const canvas = doc.createElement('canvas');
+  const size = 640;
+  canvas.width = canvas.height = size;
+  const context = canvas.getContext('2d');
+  if (!context) return '';
+  const image = context.createImageData(size, size);
+  const bands = new Float32Array(512);
+  let seed = 42861;
+  for (let i = 0; i < bands.length; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    bands[i] = seed / 4294967296;
+  }
+  function noise(angle, scale, offset) {
+    const phase = angle * scale;
+    const base = Math.floor(phase);
+    const f = phase - base, blend = f * f * (3 - 2 * f);
+    return bands[(base % scale + offset) & 511] * (1 - blend) +
+      bands[((base + 1) % scale + offset) & 511] * blend;
+  }
+  const radius = size / 5.2;
+  for (let y = 0; y < size; y++) {
+    // The camera reaches the corona late in the answer. Build it in slices
+    // during the alignment shot without stalling audio-driven animation.
+    if (y % 32 === 0) await new Promise(resolve => setTimeout(resolve, 0));
+    for (let x = 0; x < size; x++) {
+      const dx = (x + .5 - size / 2) / radius, dy = (y + .5 - size / 2) / radius;
+      const r = Math.hypot(dx, dy);
+      if (r < .95 || r >= 2.6) continue;
+      const h = Math.max(0, r - 1);
+      const a = Math.atan2(dy, dx);
+      const bend = (1 - Math.exp(-3.5 * h)) * (.23 * Math.sin(2 * a + .7) +
+        .095 * Math.sin(6 * a - .42) + .033 * Math.sin(11 * a - h));
+      // Periodic sampling keeps the far limb seamless. High frequencies
+      // describe individual threads, low frequencies the fan they belong to.
+      const theta = (a + bend) / (2 * Math.PI) + 1;
+      const ray = .32 * noise(theta, 128, 17) + .68 * noise(theta, 512, 39);
+      const fine = Math.pow(ray, 2.1);
+      const fan = Math.pow(.5 + .5 * Math.cos(2 * a + .47 + .42 * Math.sin(3 * a)), 2);
+      const sheets = .18 + 1.6 * noise(theta, 16, 3) ** 2 + .42 * noise(theta, 48, 65);
+      const polar = Math.exp(-h * 9) * (.78 + .63 * fine);
+      const sweep = Math.exp(-h * (2.2 + 3.7 * (1 - fan))) * (.37 + .88 * fine) * (.25 + 1.7 * fan) * sheets;
+      const inner = Math.exp(-h * 42) * (1.36 + .46 * noise(theta, 128, 117));
+      const radiance = inner + polar + sweep;
+      const edgeFade = Math.min(1, (2.6 - r) * 2.7);
+      const pixel = 4 * (x + size * y);
+      image.data[pixel] = 226 + 29 * Math.exp(-h * 5);
+      image.data[pixel + 1] = 237 + 13 * Math.exp(-h * 5);
+      image.data[pixel + 2] = 252 - 24 * Math.exp(-h * 5);
+      image.data[pixel + 3] = 255 * (1 - Math.exp(-radiance)) * edgeFade;
+    }
+  }
+  context.putImageData(image, 0, 0);
+  const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+  return blob ? URL.createObjectURL(blob) : '';
+}
+
+let coronaPlate;
+export function coronaTexture(doc) {
+  return coronaPlate ??= bakeCorona(doc).catch(() => '');
+}
+
 /** Append a reusable SVG group centered on the origin, with radius 100. */
 export function makeCelestialPlate(defs, kind, id) {
   if (!Object.hasOwn(painters, kind)) throw new RangeError('Unknown celestial body: ' + kind);
@@ -242,4 +306,8 @@ export function makeCelestialPlate(defs, kind, id) {
   node(clip, 'circle', { r: 100 });
   const plate = node(defs, 'g', { id, 'clip-path': 'url(#' + clipId + ')' });
   painters[kind](defs, plate, id);
+  // Film plates have a transparent margin: the sphere is 417 of 450 px.
+  // Leave the vector underneath until the detailed surface arrives.
+  const half = 100 * 450 / 417;
+  node(plate, 'image', { href: '/assets/' + kind + '.png', x: -half, y: -half, width: 2 * half, height: 2 * half });
 }

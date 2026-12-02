@@ -1,301 +1,194 @@
-const artworkURL = new URL('./assets/sage.svg', import.meta.url);
-const states = new Set(['off', 'waiting', 'listening', 'thinking', 'preparing', 'speaking', 'complete', 'blocked']);
+const clamp = value => Math.max(0, Math.min(1, value));
 const tau = 2 * Math.PI;
-let source;
-let instance = 0;
 
-function loadArtwork() {
-  if (!source) {
-    source = fetch(artworkURL).then(async response => {
-      if (!response.ok) throw new Error("Couldn't load the sage artwork");
-      const document = new DOMParser().parseFromString(await response.text(), 'image/svg+xml');
-      if (document.documentElement.localName !== 'svg' || document.querySelector('parsererror')) {
-        throw new Error('Invalid sage artwork');
-      }
-      return document.documentElement;
-    }).catch(error => {
-      source = undefined;
-      throw error;
-    });
-  }
-  return source;
+function seededRandom(seed) {
+  return () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
 }
 
-function copyArtwork(original) {
-  const art = document.importNode(original, true);
-  const prefix = 'sage' + (++instance) + '-';
-  for (const node of art.querySelectorAll('[id]')) node.id = prefix + node.id;
-  for (const node of art.querySelectorAll('[fill],[stroke]')) {
-    for (const attr of ['fill', 'stroke']) {
-      const value = node.getAttribute(attr);
-      if (value?.startsWith('url(#')) node.setAttribute(attr, value.replace('#', '#' + prefix));
+// A small tile of smooth noise gives the backlit ink washes a broken edge.
+// The plate is painted once; only the projection lines and fragments move.
+function paintPlate() {
+  const random = seededRandom(19);
+  const tile = Float32Array.from({length: 4096}, () => random());
+  function noise(x, y) {
+    const i = Math.floor(x), j = Math.floor(y);
+    let u = x - i, v = y - j;
+    u *= u * (3 - 2 * u);
+    v *= v * (3 - 2 * v);
+    const a = tile[(j & 63) * 64 + (i & 63)];
+    const b = tile[(j & 63) * 64 + ((i + 1) & 63)];
+    const c = tile[((j + 1) & 63) * 64 + (i & 63)];
+    const d = tile[((j + 1) & 63) * 64 + ((i + 1) & 63)];
+    return (a + (b - a) * u) * (1 - v) + (c + (d - c) * u) * v;
+  }
+  const plate = document.createElement('canvas');
+  plate.width = 880;
+  plate.height = 496;
+  const ctx = plate.getContext('2d');
+  const pixels = ctx.createImageData(plate.width, plate.height);
+  for (let iy = 0; iy < plate.height; iy++) {
+    const y = (iy + .5) / plate.height - .5;
+    for (let ix = 0; ix < plate.width; ix++) {
+      const x = ((ix + .5) / plate.width - .5) * 1.775;
+      const warp = noise(x * 3 + 7, y * 4 + 11) - .5;
+      const grain = noise(x * 55 + warp * 4, y * 50) * .11 + noise(x * 141, y * 150) * .045;
+      const smoke = .56 * noise(x * 5.8 + warp, y * 7.1) +
+        .29 * noise(x * 15 - y * 5 + warp, y * 16) + grain;
+      const ray = x + .18 - y * .65 + warp * .3;
+      const fall = Math.exp(-5.2 * (x*x + y*y));
+      const light = Math.exp(-42 * ray*ray) * fall * Math.max(0, smoke * 2.4 - .5);
+      const cloud = clamp((smoke - .34) * 2) * fall;
+      const cool = Math.exp(-10 * ((x - .28)**2 + (y + .18)**2));
+      // In the title cut, a pale film of light crosses behind the flat disc.
+      // Only its torn upper-left and lower-right edges catch the exposure.
+      const arc = Math.hypot((x + .018 + y * .18) / .37, (y + .16) / .43) - 1 +
+        .082 * (noise(x * 7.2 + 2, y * 5.3) - .5);
+      const exposed = clamp((.32 - y * .94 - x * .34) * (smoke + .72));
+      const torn = clamp((.86 - noise(x * 19, y * 17)) * 2.4);
+      const edgeLight = Math.exp(-((arc / .039) ** 2)) * exposed * torn;
+      const sheet = Math.exp(-(((arc + .08) / .13) ** 2)) * exposed;
+      const backing = Math.exp(-13 * ((x + .17) ** 2 + (y + .28) ** 2)) * smoke;
+      const surface = 7 * (random() - .5);
+      const i = 4 * (iy * plate.width + ix);
+      pixels.data[i] = 7 + 19 * cloud + 26 * light + 12 * cool + 126 * backing + 95 * sheet + 80 * edgeLight + surface;
+      pixels.data[i+1] = 12 + 55 * cloud + 138 * light + 14 * cool + 128 * backing + 103 * sheet + 75 * edgeLight + surface;
+      pixels.data[i+2] = 26 + 65 * cloud + 87 * light + 22 * cool + 126 * backing + 107 * sheet + 72 * edgeLight + surface;
+      pixels.data[i+3] = 255;
     }
   }
-  art.removeAttribute('role');
-  art.removeAttribute('aria-labelledby');
-  art.setAttribute('aria-hidden', 'true');
-  art.setAttribute('width', '100%');
-  art.setAttribute('height', '100%');
-  art.setAttribute('data-driven', '');
-  return art;
+  ctx.putImageData(pixels, 0, 0);
+  return plate;
 }
 
-function unit(value) {
-  return Math.max(0, Math.min(1, Number(value) || 0));
+function projection() {
+  const random = seededRandom(350);
+  const lines = Array.from({length: 89}, (_, index) => ({
+    angle: index * tau / 89 + .028 * (random() - .5),
+    bend: (random() - .5) * .28,
+    start: .09 + .18 * random(),
+    length: .45 + .88 * random(),
+    width: .00058 + .0009 * random() + (index % 17 === 0 ? .00145 : 0),
+    alpha: .18 + .45 * random(),
+  }));
+  const fragments = Array.from({length: 154}, () => ({
+    angle: random() * tau,
+    depth: random(),
+    scale: .001 + random() ** 3 * .015,
+    skew: random() * Math.PI,
+    alpha: .13 + .64 * random(),
+  }));
+  return { lines, fragments };
 }
 
-function value(node, attr, next) {
-  const formatted = typeof next === 'number' ? String(Number(next.toFixed(3))) : next;
-  if (node.getAttribute(attr) !== formatted) node.setAttribute(attr, formatted);
-}
-
-function centered(node, angle, scale = 1) {
-  value(node, 'transform', 'translate(200 200) rotate(' + angle.toFixed(2) + ') scale(' + scale.toFixed(3) + ') translate(-200 -200)');
-}
-
-function approach(current, target, seconds, rate) {
-  return current + (target - current) * (1 - Math.exp(-seconds * rate));
-}
-
-function approachAngle(current, target, seconds) {
-  const delta = ((target - current + 180) % 360 + 360) % 360 - 180;
-  return approach(current, current + delta, seconds, 4.7);
-}
-
-// A continuous contour displaces the existing circumference in response to RMS.
-function membrane(radius, level, time) {
-  if (level < .006) {
-    return 'M200 ' + (200 - radius).toFixed(2) + ' a' + radius + ' ' + radius + ' 0 1 1 0 ' + (2 * radius) + ' a' + radius + ' ' + radius + ' 0 1 1 0 ' + (-2 * radius) + 'Z';
+function drawField(ctx, plate, geometry, seconds, activity) {
+  const width = ctx.canvas.width, height = ctx.canvas.height;
+  const unit = Math.max(height, width / 1.775);
+  const middleX = width / 2, middleY = height / 2;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.drawImage(plate, middleX - unit * .888, middleY - unit / 2, unit * 1.776, unit);
+  ctx.setTransform(unit, 0, 0, unit, middleX, middleY);
+  ctx.strokeStyle = '#c7e2e1';
+  for (const line of geometry.lines) {
+    const angle = line.angle + .014 * Math.sin(seconds * .16 + line.angle);
+    const dx = Math.cos(angle), dy = Math.sin(angle);
+    const bow = line.bend;
+    ctx.lineWidth = line.width;
+    ctx.globalAlpha = line.alpha;
+    ctx.beginPath();
+    ctx.moveTo(dx * line.start, dy * line.start);
+    ctx.quadraticCurveTo(dx * (line.start + line.length) * .5 - dy * bow, dy * (line.start + line.length) * .5 + dx * bow,
+      dx * line.length, dy * line.length);
+    ctx.stroke();
   }
-  const points = [];
-  const count = 64;
-  for (let i = 0; i < count; i++) {
-    const a = tau * i / count;
-    const wave = 5 * Math.sin(3 * a + time * 1.45) + 3.7 * Math.cos(5 * a - time * 1.9);
-    const r = radius + level * (6 + wave);
-    points.push([(200 + r * Math.cos(a)).toFixed(2), (200 + r * Math.sin(a)).toFixed(2)].join(' '));
+  // Each fragment keeps its lane, getting broader as it crosses the picture.
+  ctx.fillStyle = '#d7eeec';
+  for (const piece of geometry.fragments) {
+    const depth = (piece.depth + seconds * .019) % 1;
+    const r = .15 + 1.02 * depth * depth;
+    const x = Math.cos(piece.angle) * r, y = Math.sin(piece.angle) * r;
+    const size = piece.scale * (.34 + depth * 1.55);
+    const ax = size * Math.cos(piece.skew), ay = size * Math.sin(piece.skew);
+    ctx.globalAlpha = piece.alpha * Math.min(1, depth * 8, (1 - depth) * 10);
+    ctx.beginPath();
+    ctx.moveTo(x - ax + ay * .65, y - ay - ax * .65);
+    ctx.lineTo(x + ax + ay * .42, y + ay - ax * .42);
+    ctx.lineTo(x + ax * .67 - ay * .5, y + ay * .67 + ax * .5);
+    ctx.lineTo(x - ax - ay * .36, y - ay + ax * .36);
+    ctx.closePath();
+    ctx.fill();
   }
-  return 'M' + points.join('L') + 'Z';
+  // A single upright registration line passes behind the matte circular title plate.
+  ctx.globalAlpha = .32 + activity * .18;
+  ctx.lineWidth = .00088;
+  ctx.beginPath();
+  ctx.moveTo(.003, -.8);
+  ctx.lineTo(-.003, .8);
+  ctx.stroke();
 }
 
-function ring(node, radius, opacity, width = 1.35) {
-  value(node, 'r', radius);
-  value(node, 'opacity', unit(opacity));
-  value(node, 'stroke-width', width);
-}
-
-const motion = {
-  // Rotation rates of the two diagrams and the receiving arc, in degrees per second.
-  off: [14, -9, 49],
-  waiting: [7, -5, 94],
-  listening: [4, -3, 40],
-  thinking: [-36, 48, -126],
-  speaking: [7, -5, 23],
-};
-const locked = { preparing: [13, 43, 66], complete: [-10, 18, -28], blocked: [0, 0, -105] };
-
-export function mountOrb(svg) {
-  if (svg?.localName !== 'svg') return { setState() {}, setInputLevel() {}, setOutputLevel() {}, destroy() {} };
-
+export function mountOrb(emblem) {
+  const canvas = document.getElementById('thought-field');
+  const ctx = canvas?.getContext('2d', {alpha: false});
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
-  const angles = [0, 0, 0];
-  const emissions = [];
-  let art, part, observer, cueObserver;
-  let state = 'off', active = true, visible = true, pending = false, frame = 0;
-  let since = performance.now(), previous = 0, rawInput = 0, input = 0, rawOutput = 0, output = 0;
-  let lastEmission = -Infinity;
+  const host = emblem.parentElement;
+  let state = 'off', level = 0, previous = 0, elapsed = 0, frame = 0;
+  let plate;
+  const geometry = ctx ? projection() : null;
 
-  function emit(at, strength) {
-    emissions.push({ at, strength });
-    if (emissions.length > 3) emissions.shift();
-    lastEmission = at;
+  function resize() {
+    if (!ctx) return;
+    const box = canvas.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    const scale = Math.min(window.devicePixelRatio || 1, 1.5, 1850 / box.width);
+    canvas.width = Math.max(1, Math.round(box.width * scale));
+    canvas.height = Math.max(1, Math.round(box.height * scale));
   }
-
-  function draw(now) {
-    if (!part) return;
-    const still = reduced.matches;
-    const dt = previous ? Math.min((now - previous) / 1000, .12) : 0;
-    previous = now;
-    const elapsed = Math.max(0, (now - since) / 1000);
-    const t = still ? 0 : elapsed;
-    input = still ? 0 : approach(input, rawInput, dt, rawInput > input ? 27 : 8);
-    output = still ? 0 : approach(output, rawOutput, dt, rawOutput > output ? 30 : 9);
-    const gain = state === 'listening' || state === 'waiting' ? input : 0;
-    const phase = t * tau;
-    const intro = state === 'speaking' && document.body?.dataset.cue === 'intro';
-    art.toggleAttribute('data-signature', state === 'speaking' && document.body?.dataset.cue === 'body');
-    const subdued = state === 'blocked';
-    const received = state === 'listening';
-    const calculating = state === 'thinking';
-    const preparing = state === 'preparing';
-    const speaking = state === 'speaking';
-
-    const rotation = motion[state];
-    for (let i = 0; i < angles.length; i++) {
-      if (still) angles[i] = (locked[state] || [0, -8, 25])[i];
-      else if (rotation) angles[i] = (angles[i] + dt * rotation[i]) % 360;
-      else angles[i] = approachAngle(angles[i], locked[state][i], dt);
-    }
-    // Two diagrams gather around the signal, then register as one diamond.
-    const gathering = calculating && !still ? (1 - Math.cos(phase / 1.55)) / 2 : 0;
-    let spread = 1;
-    if (calculating) spread = .88 - .13 * gathering;
-    if (preparing) spread = .86;
-    if (received) spread = 1.04 + .035 * gain;
-    if (subdued) spread = .88;
-    centered(part.frameA, angles[0], spread);
-    centered(part.frameB, angles[1], spread * (preparing ? .91 : 1));
-    centered(part.sweep, angles[2], received ? 1.04 + .045 * gain : 1);
-    value(part.assembly, 'opacity', subdued ? .52 : 1);
-    value(part.frameA, 'opacity', received ? .72 : .94);
-    value(part.frameB, 'opacity', preparing ? .88 : .55);
-    value(part.sweep, 'opacity', subdued ? .20 : 1);
-
-    const breath = Math.sin(phase / 3.8);
-    let size = 1;
-    if (state === 'off') size = 1 + .07 * breath;
-    if (state === 'waiting') size = .97 + .025 * breath + .06 * gain;
-    if (received) size = .76 + .22 * gain;
-    if (calculating) size = .81 - .10 * gathering;
-    if (preparing) size = .88;
-    if (speaking) size = 1.03 + .13 * output;
-    if (subdued) size = .71;
-    centered(part.core, 0, size);
-    value(part.glow, 'opacity', calculating ? .65 : .83 + .17 * Math.max(output, gain));
-    value(part.field, 'opacity', intro ? 1 : 0);
-
-    const radius = calculating ? 84 : preparing ? 80 : received ? 106 : 93;
-    value(part.membrane, 'd', membrane(radius, gain, t));
-    value(part.membrane, 'stroke-width', 1.15 + gain * 2.8);
-    value(part.membrane, 'opacity', received || state === 'waiting' ? .67 + .33 * gain : .37);
-    value(part.orbit, 'r', calculating ? 90 - 7 * gathering : preparing ? 88 : 99);
-    value(part.orbit, 'opacity', preparing ? .88 : .57);
-
-    // The two rim segments physically return to paired opposite arcs before speech.
-    const settle = preparing && !still ? Math.exp(-t * 3.4) : 0;
-    const rimAngle = calculating ? -angles[1] : received ? angles[0] * .4 : 0;
-    if (received) {
-      // Leave two open parentheses around a smaller core even in a silent room.
-      const separation = 10 + gain * 4;
-      value(part.rimA, 'transform', 'translate(' + -separation + ' -3) rotate(-17 200 200)');
-      value(part.rimB, 'transform', 'translate(' + separation + ' 3) rotate(-17 200 200)');
-    } else {
-      centered(part.rimA, rimAngle + 65 * settle, intro ? 1.10 : 1);
-      centered(part.rimB, rimAngle - 65 * settle, intro ? 1.10 : 1);
-    }
-    // The registration stays locked while light continues travelling until the voice is ready.
-    if (preparing && !still) {
-      const travel = (t / 1.85) % 1;
-      value(part.charge, 'stroke-dashoffset', 17 - 122 * travel);
-      value(part.charge, 'opacity', (1 - settle) * (.28 + .72 * Math.sin(Math.PI * travel)));
-    } else value(part.charge, 'opacity', 0);
-    value(part.rimA, 'opacity', preparing || intro ? 1 : .79);
-    value(part.rimB, 'opacity', preparing || intro ? 1 : .79);
-
-    const rings = [part.pulseA, part.pulseB, part.pulseC];
-    for (let i = 0; i < rings.length; i++) {
-      const node = rings[i];
-      if (calculating && i < 2 && !still) {
-        const travel = (t / 1.40 + i * .5) % 1;
-        ring(node, 129 - 73 * travel, .72 * Math.sin(Math.PI * travel));
-      } else if (speaking && emissions[i] && !still) {
-        const wave = emissions[i];
-        const travel = unit((now - wave.at) / 1150);
-        const strength = wave.strength;
-        ring(node, 66 + (63 + 21 * strength) * (1 - (1 - travel) ** 1.45), (1 - travel) * (.39 + .57 * strength), 1.25 + strength * 1.4);
-      } else if (state === 'off' && i === 0 && !still) {
-        const travel = (t / 3.55 + .15) % 1;
-        ring(node, 67 + 58 * travel, .50 * Math.sin(Math.PI * travel));
-      } else {
-        ring(node, i === 0 ? 76 : 85, still && (calculating || speaking) && i === 0 ? .70 : 0);
-      }
-    }
-  }
-
-  function animate(now) {
+  function paint(now) {
     frame = 0;
-    draw(now);
-    const settled = (state === 'complete' || state === 'blocked') && now - since > 1650;
-    if (!settled && !reduced.matches && visible && !document.hidden) frame = requestAnimationFrame(animate);
+    if (!ctx || document.hidden || document.body.dataset.view === 'answer') return;
+    if (!previous || now - previous >= 38 || reduced.matches) {
+      const speed = state === 'thinking' || state === 'preparing' ? 2.9 : 1;
+      elapsed += previous && !reduced.matches ? Math.min((now - previous) / 1000, .1) * speed : 0;
+      previous = now;
+      plate ??= paintPlate();
+      drawField(ctx, plate, geometry, elapsed, level);
+    }
+    if (!reduced.matches) frame = requestAnimationFrame(paint);
   }
-
   function refresh() {
-    if (!active || !part) return;
-    if (frame) cancelAnimationFrame(frame);
-    frame = 0;
-    if (!visible || document.hidden) { previous = 0; return; }
-    animate(performance.now());
+    cancelAnimationFrame(frame);
+    previous = 0;
+    paint(performance.now());
   }
-
-  async function mount() {
-    if (pending || !active || part) return;
-    pending = true;
-    try {
-      const original = await loadArtwork();
-      if (!active) return;
-      art = copyArtwork(original);
-      part = Object.fromEntries(Array.from(art.querySelectorAll('[data-part]'), node => [node.dataset.part, node]));
-      svg.replaceChildren(art);
-      art.dataset.state = state;
-      refresh();
-    } catch {
-      if (!active || svg.firstElementChild) return;
-      const disc = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-      for (const [name, val] of Object.entries({ cx: 200, cy: 200, r: 52, fill: '#faf9f6' })) disc.setAttribute(name, val);
-      svg.append(disc);
-    } finally {
-      pending = false;
-    }
-  }
-
-  if (typeof IntersectionObserver === 'function') {
-    observer = new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting;
-      refresh();
-    });
-    observer.observe(svg);
-  }
-  if (document.body) {
-    cueObserver = new MutationObserver(refresh);
-    cueObserver.observe(document.body, { attributes: true, attributeFilter: ['data-cue'] });
-  }
+  const observer = new ResizeObserver(() => { resize(); refresh(); });
+  if (canvas) observer.observe(canvas);
   document.addEventListener('visibilitychange', refresh);
   reduced.addEventListener('change', refresh);
-  mount();
+  resize();
+  refresh();
 
   return {
     setState(next) {
-      if (!active || !states.has(next)) return;
-      if (!part) mount();
-      if (next === state) return;
+      if (state === next) return;
       state = next;
-      since = performance.now();
-      emissions.length = 0;
-      if (next === 'speaking') emit(since, 1);
-      if (next !== 'speaking') rawOutput = output = 0;
-      if (next !== 'listening' && next !== 'waiting') rawInput = input = 0;
-      if (art) art.dataset.state = next;
+      level = 0;
+      host.style.removeProperty('--voice-level');
       refresh();
     },
-    setInputLevel(level) {
-      if (active) rawInput = unit(level);
-    },
-    setOutputLevel(level) {
-      if (!active) return;
-      const next = unit(level);
-      const now = performance.now();
-      const gap = now - lastEmission;
-      if (state === 'speaking' && next > .11 && gap > 180 && (next > rawOutput + .065 || gap > 525)) emit(now, next);
-      rawOutput = next;
+    setInputLevel(value) { level = clamp(Number(value) || 0); },
+    setOutputLevel(value) {
+      const intensity = reduced.matches ? 0 : clamp(Number(value) || 0);
+      host.style.setProperty('--voice-level', intensity.toFixed(2));
     },
     destroy() {
-      active = false;
-      if (frame) cancelAnimationFrame(frame);
-      observer?.disconnect();
-      cueObserver?.disconnect();
-      reduced.removeEventListener('change', refresh);
+      cancelAnimationFrame(frame);
+      observer.disconnect();
       document.removeEventListener('visibilitychange', refresh);
-      svg.replaceChildren();
+      reduced.removeEventListener('change', refresh);
     },
   };
 }

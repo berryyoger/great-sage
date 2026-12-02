@@ -1,4 +1,5 @@
 const svgNamespace = 'http://www.w3.org/2000/svg';
+let nextDiagramId = 0;
 const artwork = {
   circle: { tag: 'circle', attrs: { r: 56 } },
   rect: { tag: 'rect', attrs: { x: -78, y: -39, width: 156, height: 78, rx: 6 } },
@@ -10,6 +11,26 @@ function svg(parent, tag, attributes = {}) {
   for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, String(value));
   parent.appendChild(element);
   return element;
+}
+
+function opticalMaterials(layer) {
+  const prefix = 'diagram-' + ++nextDiagramId + '-';
+  const defs = svg(layer, 'defs');
+  function gradient(name, type, attributes, stops) {
+    const id = prefix + name;
+    const node = svg(defs, type, { id, ...attributes });
+    for (const [offset, color, opacity] of stops) {
+      svg(node, 'stop', { offset, 'stop-color': color, 'stop-opacity': opacity });
+    }
+    return 'url(#' + id + ')';
+  }
+  return {
+    glass: gradient('glass', 'radialGradient', { cx: '.34', cy: '.12', r: '.99' },
+      [[0, '#525760', 1], [.26, '#292d34', 1], [.74, '#101218', 1], [1, '#263039', 1]]),
+    rim: gradient('rim', 'linearGradient', { x1: '.12', y1: '0', x2: '.91', y2: '1' },
+      [[0, '#fff3d7', 1], [.25, '#b6b2a9', 1], [.60, '#535e68', 1], [1, '#bab8b0', 1]]),
+    light: gradient('light', 'radialGradient', {}, [[0, '#fff8da', .85], [.2, '#ddc6a3', .52], [1, '#c8ad8a', 0]]),
+  };
 }
 
 function validScene(scene) {
@@ -85,7 +106,7 @@ function nodeText(group, node) {
   });
 }
 
-function edgeArt(group, edge, positions, nodes, reverseLink) {
+function edgeArt(group, edge, positions, nodes, reverseLink, materials) {
   const [sourceX, sourceY] = positions[edge.from];
   const [targetX, targetY] = positions[edge.to];
   const distance = Math.hypot(targetX - sourceX, targetY - sourceY);
@@ -99,6 +120,18 @@ function edgeArt(group, edge, positions, nodes, reverseLink) {
   const trail = svg(group, 'path', { d: 'M ' + x1 + ' ' + y1 + ' Q ' + cx + ' ' + cy + ' ' + x2 + ' ' + y2,
     fill: 'none', stroke: '#a7a9b0', 'stroke-width': 1.65,
     pathLength: 1, 'stroke-dasharray': 1 });
+  const glint = svg(group, 'g', { opacity: 0 });
+  svg(glint, 'circle', { r: 10, fill: materials.light });
+  svg(glint, 'circle', { r: 1.7, fill: '#fff5e0' });
+  function revealTrail(fraction, reduced) {
+    trail.setAttribute('stroke-dashoffset', String(1 - fraction));
+    // The glint leads the growing connection, including a curved return edge.
+    const s = 1 - fraction;
+    const x = s * s * x1 + 2 * s * fraction * cx + fraction * fraction * x2;
+    const y = s * s * y1 + 2 * s * fraction * cy + fraction * fraction * y2;
+    glint.setAttribute('transform', 'translate(' + x + ' ' + y + ')');
+    glint.setAttribute('opacity', String(reduced ? 0 : Math.sin(Math.PI * fraction)));
+  }
   const annotation = svg(group, 'g');
   if (edge.directed) {
     const length = Math.hypot(x2 - cx, y2 - cy);
@@ -119,7 +152,7 @@ function edgeArt(group, edge, positions, nodes, reverseLink) {
       'paint-order': 'stroke', 'stroke-linejoin': 'round' });
     label.textContent = edge.label;
   }
-  return { trail, annotation };
+  return { revealTrail, annotation };
 }
 
 function progressAt(t, start, duration, reduced) {
@@ -135,6 +168,7 @@ export function buildDiagram(rootG, scene) {
   const { nodes, edges, cueCount } = scene;
   const positions = layout(nodes, edges);
   const layer = svg(rootG, 'g');
+  const materials = opticalMaterials(layer);
   const edgeLayer = svg(layer, 'g');
   const rowsInCue = Array(cueCount).fill(0);
   const nodeStarts = nodes.map(node => node.cue + 0.07 * rowsInCue[node.cue]++);
@@ -142,13 +176,14 @@ export function buildDiagram(rootG, scene) {
     const [x, y] = positions[i];
     const group = svg(layer, 'g', { transform: 'translate(' + x + ' ' + y + ')' });
     const shape = artwork[node.shape];
-    svg(group, shape.tag, { ...shape.attrs, fill: '#101114', stroke: '#c5c6ce', 'stroke-width': 1.6 });
+    svg(group, shape.tag, { ...shape.attrs, fill: materials.glass, stroke: materials.rim, 'stroke-width': 1.8 });
+    svg(group, shape.tag, { ...shape.attrs, transform: 'scale(.94)', fill: 'none', stroke: materials.rim, 'stroke-width': .55, opacity: .55 });
     nodeText(group, node);
     return group;
   });
   const connections = edges.map(edge => {
     const reverseLink = edges.some(other => other.from === edge.to && other.to === edge.from);
-    return { ...edgeArt(edgeLayer, edge, positions, nodes, reverseLink),
+    return { ...edgeArt(edgeLayer, edge, positions, nodes, reverseLink, materials),
       start: Math.max(nodeStarts[edge.from], nodeStarts[edge.to]) + 0.16 };
   });
   function paint(progress, reduced = false) {
@@ -156,9 +191,9 @@ export function buildDiagram(rootG, scene) {
     nodeArt.forEach((group, index) => {
       group.setAttribute('opacity', String(progressAt(t, nodeStarts[index], 0.24, reduced)));
     });
-    for (const { trail, annotation, start } of connections) {
+    for (const { revealTrail, annotation, start } of connections) {
       const reveal = progressAt(t, start, 0.36, reduced);
-      trail.setAttribute('stroke-dashoffset', String(1 - reveal));
+      revealTrail(reveal, reduced);
       annotation.setAttribute('opacity', String(progressAt(reveal, 0.64, 0.36, reduced)));
     }
   }

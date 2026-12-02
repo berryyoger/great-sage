@@ -15,6 +15,7 @@ const eclipse = {
     { ja: 'その光を遮るためです。', ko: '햇빛을 가리기 때문입니다.' },
   ],
   audioUrl: '/assets/eclipse.mp3',
+  markerEnd: 0.348,
   timings: [0.065, 0.948, 3.390],
   duration: 5.933,
 };
@@ -31,6 +32,7 @@ const weight = {
     { ja: '千グラムは、一キログラムに相当します。', ko: '1,000그램은 1킬로그램에 해당합니다.' },
   ],
   audioUrl: '/assets/weight.mp3',
+  markerEnd: 0.348,
   timings: [0.065, 0.948, 2.757],
   duration: 6.117,
 };

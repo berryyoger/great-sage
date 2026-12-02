@@ -33,7 +33,7 @@ function label(parent, value, x, y, width, font, options = {}) {
   const node = append(parent, 'text', {
     x, y, fill: options.color || ink, 'font-size': font, 'font-weight': options.weight || 500,
     'text-anchor': options.anchor || 'middle', 'dominant-baseline': 'central',
-    'font-family': '"Instrument Sans","Noto Sans KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif',
+    'font-family': options.family || '"Instrument Sans","Noto Sans KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif',
     'aria-label': value,
   });
   // Shape the label using this SVG's font. Estimate advances if the host is
@@ -75,6 +75,7 @@ function label(parent, value, x, y, width, font, options = {}) {
     const baseline = y + (i - (rows.length - 1) / 2) * font * 1.25;
     append(node, 'tspan', { x, y: baseline }).textContent = row;
   });
+  return rows.length;
 }
 
 function diamond(parent, x, y, r) {
@@ -85,21 +86,34 @@ function diamond(parent, x, y, r) {
 }
 
 function buildFocus(root, labels, compact) {
-  const width = compact ? 400 : 720, cx = width / 2;
-  const cy = labels.length > 1 ? (compact ? 76 : 94) : (compact ? 128 : 162);
-  const radius = compact ? 31 : 46;
-  const facet = diamond(root, cx, cy, radius);
-  label(root, labels[0], cx, cy + radius + (compact ? 47 : 56), width * .78, compact ? 24 : 30);
-  const supporting = labels.slice(1);
-  if (supporting.length) {
-    const start = width * .08, span = width * .84 / supporting.length;
-    supporting.forEach((name, i) => {
-      const x = start + span * (i + .5);
-      append(root, 'line', { x1: x - 8, x2: x + 8, y1: 244, y2: 244, stroke: line, 'stroke-width': 1.5 });
-      label(root, name, x, 285, span * .91, compact ? 16 : 21, { color: mid });
+  if (!labels.length) return () => {};
+  const width = compact ? 400 : 720;
+  const centerY = compact ? 180 : 200;
+  const cardWidth = width * (compact ? .82 : .66);
+  const card = append(root, 'g', { 'data-scene': 'focus' });
+  const border = append(card, 'rect', {
+    x: -cardWidth / 2, y: 0, width: cardWidth, fill: '#0c0b10',
+    stroke: '#d2cad2', 'stroke-width': .8,
+  });
+  const content = append(card, 'g');
+  let cursor = 18;
+  for (const [index, name] of labels.entries()) {
+    const primary = index === 0;
+    const font = primary ? (compact ? 22 : 30) : (compact ? 14 : 18);
+    const group = append(content, 'g');
+    const rows = label(group, name, 0, 0, cardWidth - 32, font, {
+      rows: primary ? 3 : 2,
+      family: '"Noto Serif CJK KR","Batang","Yu Mincho",serif',
+      color: primary ? '#f0ece9' : '#c3bcc2', weight: primary ? 550 : 400,
     });
+    const height = rows * font * 1.25;
+    group.setAttribute('transform', 'translate(0 ' + (cursor + height / 2) + ')');
+    cursor += height + 8;
   }
-  return (p, reduced) => facet.setAttribute('opacity', String(.25 + .6 * (reduced ? 1 : smooth(p * 1.8))));
+  const cardHeight = cursor + 10;
+  border.setAttribute('height', cardHeight);
+  card.setAttribute('transform', 'translate(' + width / 2 + ' ' + (centerY - cardHeight / 2) + ')');
+  return (p, reduced) => content.setAttribute('opacity', String(reduced ? 1 : smooth(.52 + 7 * p)));
 }
 
 function buildCompare(root, labels, compact) {
@@ -158,7 +172,10 @@ export function mountStage(svg) {
   svg.setAttribute('hidden', '');
   let scene, key, tick = null, position = 0, bodyPosition = 0, compact = false, diagram = false;
   function needsCompact() {
-    const width = svg.getBoundingClientRect().width;
+    const { width, height } = svg.getBoundingClientRect();
+    if (scene?.type === 'eclipse' || scene?.type === 'balance') {
+      return width > 0 && height > 0 && width / height < 1.05;
+    }
     return width > 0 && width < 520;
   }
   function paint() {
@@ -183,9 +200,13 @@ export function mountStage(svg) {
       group.replaceChildren();
       if (Array.isArray(scene.nodes) && !labels.length) labels = labelsFor({ labels: scene.nodes.map(node => node?.label) });
     }
-    if (type === 'eclipse') tick = buildEclipse(group);
-    else if (type === 'balance') tick = buildBalance(group, labels);
-    else {
+    if (type === 'eclipse') {
+      svg.setAttribute('viewBox', compact ? '0 0 400 630' : '8 18 704 340');
+      tick = buildEclipse(group, compact);
+    } else if (type === 'balance') {
+      svg.setAttribute('viewBox', compact ? '0 0 400 400' : '10 20 700 348');
+      tick = buildBalance(group, labels, compact);
+    } else {
       if (compact) svg.setAttribute('viewBox', '0 0 400 360');
       if (type === 'compare' && labels.length > 1) tick = buildCompare(group, labels, compact);
       else if (type === 'sequence' && labels.length > 1) tick = buildSequence(group, labels, compact);
@@ -193,7 +214,7 @@ export function mountStage(svg) {
     }
   }
   const observer = new ResizeObserver(() => {
-    if (tick && !diagram && !['eclipse', 'balance'].includes(scene?.type) && needsCompact() !== compact) {
+    if (tick && !diagram && needsCompact() !== compact) {
       build();
       paint();
     }
