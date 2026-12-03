@@ -59,17 +59,53 @@ function drawPictograph(parent, pictograph) {
   element(parent, 'image', { x: 0, y: 0, width: 100, height: 100, href: canvas.toDataURL('image/png') });
 }
 
+function addSurface(paint, defs, id, art, box) {
+  const outline = art.shapes?.[0]?.path;
+  if (!outline) return;
+  const skin = art.type.endsWith('-exterior');
+  if (art.type !== 'water' && !skin) return;
+  const mask = element(defs, 'clipPath', { id });
+  element(mask, 'path', { d: outline });
+  const clipped = element(paint, 'g', { 'clip-path': 'url(#' + id + ')' });
+  const local = element(clipped, 'g', { transform: 'translate(' + box.x + ' ' + box.y +
+    ') scale(' + box.width / 100 + ' ' + box.height / 100 + ')' });
+  if (art.type === 'water') {
+    // The bright edge and the inverted strip of reflected sky stay inside
+    // the model's actual droplet outline as it stretches and detaches.
+    for (const [d, color, width, opacity] of [
+      ['M36 34 Q16 56 20 68', '#edfcff', 2.6, .85],
+      ['M16 73 Q36 93 61 82 Q79 76 87 62 Q79 87 62 94 Q34 103 16 86Z', '#b7e4e9', 0, .62],
+      ['M64 82 Q78 76 83 64', '#f1ffff', 1.2, .9],
+    ]) {
+      element(local, 'path', { d, fill: width ? 'none' : color, stroke: width ? color : 'none',
+        'stroke-width': width, 'stroke-linecap': 'round', opacity });
+    }
+  } else {
+    // Broken flecks in the wax give the peel a material scale at close range.
+    let flecks = '';
+    for (let i = 1; i <= 130; i++) {
+      const x = (i * 37.27 + Math.sin(i * 2.3) * 8 + 10) % 100;
+      const y = (i * 23.73 + Math.cos(i * 4.1) * 13 + 15) % 100;
+      flecks += 'M' + x.toFixed(1) + ' ' + y.toFixed(1) + 'v.13';
+    }
+    element(local, 'path', { d: flecks, stroke: '#fff1ce', 'stroke-width': .48, 'stroke-linecap': 'round', opacity: .38 });
+  }
+}
+
 function makeArtwork(defs, camera, subjects, artwork, id) {
   const inks = new Map();
-  function ink(hex) {
-    if (inks.has(hex)) return inks.get(hex);
-    const key = id + '-ink-' + inks.size;
-    const gradient = element(defs, 'linearGradient', { id: key, x1: 0, y1: 0, x2: .72, y2: 1 });
-    element(gradient, 'stop', { offset: 0, 'stop-color': shade(hex, 255, .11) });
-    element(gradient, 'stop', { offset: .54, 'stop-color': hex });
-    element(gradient, 'stop', { offset: 1, 'stop-color': shade(hex, 12, .17) });
-    const paint = 'url(#' + key + ')';
-    inks.set(hex, paint);
+  function ink(hex, finish) {
+    const key = hex + finish;
+    if (inks.has(key)) return inks.get(key);
+    const gradientId = id + '-ink-' + inks.size;
+    const soft = finish === 'skin', glass = finish === 'glass';
+    const gradient = soft || glass ? element(defs, 'radialGradient', { id: gradientId, cx: '.29', cy: '.23', r: '.91' }) :
+      element(defs, 'linearGradient', { id: gradientId, x1: 0, y1: 0, x2: .72, y2: 1 });
+    const stops = glass ? [[0, '#d5eef0'], [.23, '#94b1bb'], [.57, '#355362'], [.76, '#193442'], [1, '#9ccad3']] :
+      [[0, shade(hex, 255, soft ? .28 : .15)], [soft ? .42 : .53, hex], [1, shade(hex, 10, soft ? .53 : .24)]];
+    for (const [offset, color] of stops) element(gradient, 'stop', { offset, 'stop-color': color });
+    const paint = 'url(#' + gradientId + ')';
+    inks.set(key, paint);
     return paint;
   }
   return subjects.map((subject, i) => {
@@ -79,10 +115,12 @@ function makeArtwork(defs, camera, subjects, artwork, id) {
     const clip = element(defs, 'clipPath', { id: key, clipPathUnits: 'userSpaceOnUse' });
     const slice = element(clip, 'rect', { x: -8, y: -8, width: 116, height: 116 });
     const paint = element(prop, 'g', { 'clip-path': 'url(#' + key + ')' });
+    if (art.image) element(paint, 'image', { href: art.image, x: 0, y: 0, width: 100, height: 100 });
     if (art.pictograph) drawPictograph(paint, art.pictograph);
-    for (const { path, fill, width, transform, opacity } of art.shapes || []) {
+    for (const [index, { path, fill, width, transform, opacity }] of (art.shapes || []).entries()) {
+      const finish = art.type === 'water' ? 'glass' : index === 0 && art.type.endsWith('-exterior') ? 'skin' : 'matte';
       const node = element(paint, 'path', {
-        d: path, fill: width ? 'none' : ink(fill), stroke: width ? fill : shade(fill, 20, .24), 'stroke-width': width || .65,
+        d: path, fill: width ? 'none' : ink(fill, finish), stroke: width ? fill : shade(fill, 20, .24), 'stroke-width': width || .65,
         'stroke-linejoin': 'round', 'stroke-linecap': 'round',
       });
       if (transform) node.setAttribute('transform', transform);
@@ -91,6 +129,7 @@ function makeArtwork(defs, camera, subjects, artwork, id) {
     // Fit the ink itself: an authored path may occupy just part of its local frame.
     const bounds = paint.getBBox();
     const box = bounds.width > 1 && bounds.height > 1 ? bounds : { x: 0, y: 0, width: 100, height: 100 };
+    addSurface(paint, defs, key + '-surface', art, box);
     const rim = { x: box.x + box.width / 2, y: box.y + box.height };
     if (/잎|leaf/iu.test(subject.name)) {
       const outline = paint.querySelector('path'), len = outline?.getTotalLength();
@@ -168,6 +207,55 @@ function framing(poses, drawings, indices, width, height, close, turning) {
   return { x: (left + right) / 2, y: (top + bottom) / 2, zoom };
 }
 
+function drawCallouts(layer, subjects, width, height, compact) {
+  const font = compact ? 16 : 14;
+  const gap = 12;
+  let labels = [];
+  return {
+    select(indices) {
+      layer.replaceChildren();
+      labels = indices.map(index => {
+        const leader = element(layer, 'path', { fill: 'none', stroke: '#98a7a8', 'stroke-width': .8 });
+        const text = element(layer, 'text', { fill: '#efece2', 'font-family': 'system-ui, sans-serif',
+          'font-size': font, 'font-weight': 500, 'text-anchor': 'middle', 'dominant-baseline': 'central' });
+        const name = subjects[index].name;
+        text.textContent = [...name].length > 16 ? [...name].slice(0, 15).join('') + '…' : name;
+        return { index, leader, text, half: text.getComputedTextLength() / 2 };
+      });
+    },
+    paint(boxes) {
+      const occupied = boxes.filter(Boolean);
+      for (const { index, leader, text, half } of labels) {
+        const box = boxes[index];
+        let selected;
+        if (box) {
+          const x = (box.left + box.right) / 2, y = (box.top + box.bottom) / 2;
+          const options = [
+            [x, box.bottom, x, box.bottom + gap + font / 2],
+            [box.right, y, box.right + gap + half, y],
+            [box.left, y, box.left - gap - half, y],
+            [x, box.top, x, box.top - gap - font / 2],
+          ];
+          for (const [ax, ay, tx, ty] of options) {
+            const rect = { left: tx - half - 2, right: tx + half + 2, top: ty - font * .62, bottom: ty + font * .62 };
+            if (rect.left < 5 || rect.right > width - 5 || rect.top < 5 || rect.bottom > height - 5) continue;
+            if (occupied.some(b => rect.left < b.right && rect.right > b.left && rect.top < b.bottom && rect.bottom > b.top)) continue;
+            const vertical = tx === ax;
+            const dir = Math.sign(vertical ? ty - ay : tx - ax);
+            leader.setAttribute('d', vertical ? 'M' + ax + ' ' + (ay + 2 * dir) + 'v' + (gap - 6) * dir :
+              'M' + (ax + 2 * dir) + ' ' + ay + 'h' + (gap - 6) * dir);
+            text.setAttribute('x', tx); text.setAttribute('y', ty);
+            occupied.push(rect);
+            selected = true;
+            break;
+          }
+        }
+        for (const node of [leader, text]) node.setAttribute('visibility', selected ? 'visible' : 'hidden');
+      }
+    },
+  };
+}
+
 export function buildIllustration(root, scene, compact = false) {
   if (!validScene(scene)) return null;
   const { cueCount } = scene;
@@ -202,7 +290,10 @@ export function buildIllustration(root, scene, compact = false) {
     'aria-label': subjects.map(subject => subject.name).join(', ') });
   const defs = element(layer, 'defs');
   const camera = element(layer, 'g', { 'data-camera': '' });
+  const trace = element(camera, 'path', { fill: 'none', stroke: '#a4b9bd', opacity: .62,
+    'stroke-width': 1, 'stroke-dasharray': '2 5', 'vector-effect': 'non-scaling-stroke' });
   const drawings = makeArtwork(defs, camera, subjects, artwork, 'illustration-' + ++serial);
+  const callouts = drawCallouts(element(layer, 'g', { 'aria-hidden': 'true' }), subjects, w, h, compact);
   const initial = subjects.map((s, index) => {
     const first = shots.find(shot => shot.subject === index || shot.other === index);
     const entersLater = first?.action === 'reveal' || (first?.action === 'cutaway' && first.other === index);
@@ -284,16 +375,35 @@ export function buildIllustration(root, scene, compact = false) {
     if (lastCue !== cue) {
       for (const name of ['action', 'subject', 'other']) layer.setAttribute('data-' + name, shot[name]);
       layer.setAttribute('data-cue', cue);
+      const named = artwork.flatMap((art, i) => art.type === 'celestial' || art.type === 'pictograph' ? [i] : []);
+      const physical = ['fall', 'rise', 'move', 'cutaway'].includes(shot.action);
+      if (physical) named.unshift(shot.action === 'cutaway' ? shot.other : shot.subject);
+      if (shot.action === 'move') named.push(shot.other);
+      callouts.select([...new Set(named)].slice(0, compact ? 2 : 3));
       lastCue = cue;
     }
-    poseAt(start, shot, t).forEach((pose, i) => {
-      const { prop, slice } = drawings[i];
-      const scale = pose.size / 100, stretch = pose.stretch || 1;
+    const poses = poseAt(start, shot, t);
+    const moving = ['move', 'fall', 'rise'].includes(shot.action);
+    const origin = start[shot.subject], tip = poses[shot.subject];
+    trace.setAttribute('d', moving ? 'M' + origin.x + ' ' + origin.y + 'L' + tip.x + ' ' + tip.y : '');
+    const boxes = poses.map((pose, i) => {
+      const { prop, slice, box } = drawings[i];
+      const size = artwork[i].type === 'pictograph' ? Math.min(pose.size, (compact ? 42 : 50) / zoom) : pose.size;
+      const scale = size / 100, stretch = pose.stretch || 1;
       prop.setAttribute('transform', 'translate(' + pose.x + ' ' + pose.y + ') rotate(' + pose.angle +
         ') scale(' + scale / stretch + ' ' + scale * stretch + ') translate(-50 -50)');
       prop.setAttribute('opacity', pose.alpha);
       slice.setAttribute('x', -8 + 116 * pose.left);
       slice.setAttribute('width', 116 * Math.max(0, pose.right - pose.left));
+      if (pose.alpha < .4 || pose.right <= pose.left) return null;
+      const angle = pose.angle * Math.PI / 180, c = Math.cos(angle), s = Math.sin(angle);
+      const dx = (box.x + box.width / 2 - 50) * scale / stretch, dy = (box.y + box.height / 2 - 50) * scale * stretch;
+      const x = w * (compact ? .5 : .53) + (pose.x - cx + dx * c - dy * s) * zoom;
+      const y = h * .55 + (pose.y - cy + dx * s + dy * c) * zoom;
+      const hx = box.width / 2 * scale / stretch, hy = box.height / 2 * scale * stretch;
+      const rx = (Math.abs(hx * c) + Math.abs(hy * s)) * zoom, ry = (Math.abs(hx * s) + Math.abs(hy * c)) * zoom;
+      return { left: x - rx, right: x + rx, top: y - ry, bottom: y + ry };
     });
+    callouts.paint(boxes);
   };
 }

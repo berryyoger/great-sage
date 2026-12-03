@@ -123,6 +123,7 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
   let stopFallbackChime;
   let active;
   const openingClips = new Map();
+  const replayPlans = new WeakMap();
 
   function createChime(ctx, destination) {
     chimeBuffer ??= renderCueChime(ctx);
@@ -428,7 +429,7 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
     return allowed;
   }
 
-  async function play({ cues, audioUrl, timings, duration, markerEnd, localJapaneseSpeech = false, muted = false, signal, notBefore = 0 }) {
+  async function play({ cues, audioUrl, timings, duration, markerEnd, localJapaneseSpeech = false, cacheForReplay = false, muted = false, signal, notBefore = 0 }) {
     stop();
     if (signal?.aborted) return;
     const turn = {
@@ -468,11 +469,16 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
       // deadline. Later clauses may still be queued when the first pair finish.
       const batches = Math.max(1, Math.ceil((cues.length - 1) / 2));
       const speechTimeout = localJapaneseSpeech ? 30000 * batches + 2000 : SPEECH_AUDIO_TIMEOUT;
-      const plan = await waitForPlan(loadPlan(ctx, audioSignal, cues, audioUrl, timings, markerEnd), audioSignal,
-        audioUrl ? LOCAL_AUDIO_TIMEOUT : speechTimeout);
-      if (active !== turn) return;
-      turn.dynamics = analyseSpeechPlan(plan);
-      turn.plan = plan;
+      let prepared = cacheForReplay && signal && replayPlans.get(signal);
+      if (!prepared || prepared.context !== ctx || prepared.cues !== cues) {
+        const plan = await waitForPlan(loadPlan(ctx, audioSignal, cues, audioUrl, timings, markerEnd), audioSignal,
+          audioUrl ? LOCAL_AUDIO_TIMEOUT : speechTimeout);
+        if (active !== turn) return;
+        prepared = { context: ctx, cues, plan, dynamics: analyseSpeechPlan(plan) };
+        if (cacheForReplay && signal) replayPlans.set(signal, prepared);
+      }
+      turn.dynamics = prepared.dynamics;
+      turn.plan = prepared.plan;
       await ready;
       if (active !== turn) return;
       if (ctx.state === 'running') startSound(turn);

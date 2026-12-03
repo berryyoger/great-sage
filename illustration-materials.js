@@ -112,22 +112,71 @@ export function fruitExterior(subject) {
   return fruit ? { type: fruit.type + '-exterior', shapes: fruitLayers(fruit, false) } : null;
 }
 
+function leafArtwork() {
+  // The two faces share one curved midrib. Veins branch toward the tip
+  // and terminate at the edge of the same blade that holds the drop.
+  function point(t, side = 0) {
+    const span = 23 * Math.pow(Math.max(0, Math.sin(Math.PI * t)), .88);
+    const width = side * span * (side < 0 ? 1.04 : .93);
+    return (11 + 83 * t - .61 * width).toFixed(2) + ' ' +
+      (18 + 56 * t + 10 * t * t + .79 * width).toFixed(2);
+  }
+  function margin(side) {
+    const points = [];
+    for (let k = 1; k <= 36; k++) {
+      const t = k / 36;
+      points.push(point(t, side * (k % 2 ? 1.01 : .97)));
+    }
+    return points;
+  }
+  const start = 'M' + point(0) + 'L', top = margin(-1), bottom = margin(1);
+  const outline = start + [...top, ...bottom.slice(0, -1).reverse()].join('L') + 'Z';
+  const midrib = 'Q52.5 46 11 18Z';
+  let veins = '', branches = '';
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 8; i++) {
+      const t = .06 + i * .105 + (side < 0 ? .02 : 0);
+      const reach = Math.min(.97, t + .15);
+      veins += 'M' + point(t) + 'Q' + point(t + .07, side * .4) + ' ' + point(reach, side * .98);
+      for (let j = 1; j < 4; j++) {
+        const v = j / 4, start = t + (reach - t) * v;
+        branches += 'M' + point(start, side * v) + 'Q' + point(start + .042, side * v) + ' ' +
+          point(Math.min(.99, start + .079), side * (v + .12));
+      }
+    }
+  }
+  return { type: 'leaf', shapes: [
+    plate(outline, '#56815c'), plate(start + bottom.join('L') + midrib, '#3d7053'), plate(start + top.join('L') + midrib, '#65975f'),
+    { ...stroke(veins, '#254b3a', .85, .57), transform: 'translate(0 .42)' },
+    stroke(branches, '#c0c799', .25, .54), stroke(veins, '#c3c994', .59, .76),
+    stroke('M4 12 Q15 20 22 26', '#a5a774', 1.9),
+    plate('M11 17.4 Q53 46 94 84 Q55 49 11 19.4Z', '#cfcd99'),
+  ] };
+}
+
 export function selectArtwork(subject, shell, pairedExterior = false) {
   const { shapes, name, pictograph } = subject;
   const basic = { type: 'generated', shapes: shapes.map(({ path, fill }) => ({ path, fill })) };
   const looksBoxy = shapes.length && boxCoverage(shapes[0].path) > .94 &&
     shapes.slice(1).every(s => boxCoverage(s.path) > .78);
   const inside = Boolean(shell) || /단면|반으로 자른|반쪽|과육|속살|내부|심지|cross.section/iu.test(name);
+  // The stored plates show whole bodies with a specific illumination.
+  // A phase, ray, orbit, core or shadow needs its own authored silhouette.
+  if (!inside) {
+    const whole = name.trim().toLowerCase().replace(/\s+(?:전체|본체|모습|원반)$/u, '');
+    const body = { '태양': 'sun', 'sun': 'sun', '달': 'moon', 'moon': 'moon', '지구': 'earth', 'earth': 'earth' };
+    if (Object.hasOwn(body, whole)) return { type: 'celestial', image: '/assets/' + body[whole] + '.png' };
+    if (/^(?:물방울|빗방울|이슬방울|맺힌 물방울|water drop|water droplet|raindrop|droplet)$/iu.test(whole) && shapes.length <= 1) {
+      const outline = shapes.length && !looksBoxy ? shapes[0].path :
+        'M50 8 C45 29 19 49 23 65 C23 90 74 96 79 65 C82 46 59 23 50 8Z';
+      return { type: 'water', shapes: [plate(outline, '#749ba8')] };
+    }
+  }
   const fruit = profile(subject) || (inside ? profile(shell) : null);
   if (!inside && shapes.length <= 1 && /^(?:잎|잎사귀|나뭇잎|나무 잎|leaf)$/iu.test(name.trim())) {
-    return { type: 'leaf', shapes: [
-      plate('M11 18 C40 10 79 23 85 53 Q89 71 94 84 Q71 78 56 76 C29 71 13 52 11 18Z', '#609b62'),
-      plate('M12 18 C39 32 64 57 94 84 Q72 77 56 76 C28 71 14 53 12 18Z', '#387552'),
-      stroke('M4 12 Q16 20 26 29 Q58 49 93 83', '#b4bd78', 2.2),
-      stroke('M35 36 Q46 36 60 32 M49 46 Q65 46 75 43 M63 57 Q75 57 81 57 M36 36 Q32 43 32 55 M49 46 Q46 55 47 64 M63 57 Q60 65 64 72', '#9eb479', 1.1),
-    ] };
+    return leafArtwork();
   }
-  if (shapes.length && !looksBoxy && !(fruit && (inside || pairedExterior))) return basic;
+  if (shapes.length && !looksBoxy && !(fruit && (inside || pairedExterior || shapes.length < 3))) return basic;
   if (shapes.length && /(?:^|\s|교과|그림|동화)책|벽돌|문서|도마|창문|카드|상자|깃발|모니터|화면|휴대폰|스마트폰|키보드|현관문|직사각|사각형|네모|큐브|book|brick|document|screen|window/iu.test(name)) return basic;
   if (/씨앗|씨(?:들)?(?:$|\s*(?:한 알|여러 알|확대|모습|외형))|\bseeds?\b/iu.test(name) && !/단면|과육|심지/.test(name)) {
     return { type: 'seed', shapes: [plate('M47 12 C43 26 21 40 22 61 C20 80 37 91 53 88 C78 83 86 62 74 42 Q62 24 47 12Z', '#795039'),

@@ -4,6 +4,7 @@ const { chromium } = require('playwright');
 const { apple, pastry, sound, checkIllustrationPlans, checkIllustrationFrames } = require('./qa-illustrations.cjs');
 const { fan, checkModelPlans, checkModelFrames, checkViewFollowup } = require('./qa-3d.cjs');
 const { checkComparisonFrames } = require('./qa-comparisons.cjs');
+const { checkScenePlate } = require('./qa-scene-plate.cjs');
 
 const address = process.argv[2] || 'http://127.0.0.1:3000/';
 const speechFixture = join(__dirname, '../../assets/eclipse-condition.mp3');
@@ -75,7 +76,9 @@ function observeFrames() {
       const inside = (r, box) => r.left >= box.left - 1 && r.right <= box.right + 1 &&
         r.top >= box.top - 1 && r.bottom <= box.bottom + 1;
       const viewport = { left: 0, right: innerWidth, top: 0, bottom: innerHeight };
-      const labelBoxes = [...scene.querySelectorAll('text')].map(el => el.getBoundingClientRect()).filter(r => r.width > 0);
+      const labelBoxes = [...scene.querySelectorAll('text')]
+        .filter(el => el.checkVisibility({ visibilityProperty: true, opacityProperty: true }))
+        .map(el => el.getBoundingClientRect()).filter(r => r.width > 0);
       const artwork = scene.querySelector('[data-illustration], [data-model3d]')?.dataset.action || scene.dataset.soundShot || scene.dataset.pastryShot;
       window.motionFrames.push({
         caption: subtitle.textContent, cue: Number(cue), action, from: Number(from), to: Number(to),
@@ -106,8 +109,9 @@ async function exercise(page, example, reduced) {
   if (example.scene.shots) {
     for (const [i, shot] of example.scene.shots.entries()) {
       const clause = frames.filter(frame => frame.caption === example.cues[i][1]);
-      assert.ok(clause.length && clause.every(frame => frame.cue === i && frame.artwork === (shot.action || shot) && frame.fits),
-        'Displayed artwork did not match the subtitle for ' + example.question);
+      assert.ok(clause.length && clause.every(frame => frame.cue === i && frame.artwork === (shot.action || shot)),
+        'Displayed artwork did not match ' + example.cues[i][1]);
+      assert.ok(clause.every(frame => frame.fits), 'Clipped visible artwork label or caption during ' + example.cues[i][1]);
     }
     return;
   }
@@ -211,6 +215,7 @@ async function checkGeneratedPlans() {
       page.on('pageerror', error => errors.push(error.message));
       try {
         await page.route('**/api/status', route => route.fulfill({ json: { configured: true } }));
+        await page.route('**/api/scene-image', route => route.fulfill({ status: 503 }));
         await page.route('**/api/speak', route => route.fulfill({ path: speechFixture, contentType: 'audio/mpeg' }));
         await page.route('**/api/ask', route => {
           const sample = examples.find(item => item.question === route.request().postDataJSON().question);
@@ -228,5 +233,6 @@ async function checkGeneratedPlans() {
         console.log(width + '×' + height + ' ' + examples.map(item => item.scene.type).join(', ') + ' passed');
       } finally { await page.close(); }
     }
+    await checkScenePlate(browser, address);
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

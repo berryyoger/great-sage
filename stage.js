@@ -340,12 +340,84 @@ function buildQuantity(group, scene, compact) {
   };
 }
 
+let sectionMaskNumber = 0;
+function createSectionWipe(frame, image, scene, plate) {
+  const { section, width, height } = plate;
+  const shot = scene.shots[section.cue];
+  const shell = scene.subjects[shot.subject], interior = scene.subjects[shot.other];
+  const dx = interior.x - shell.x, dy = interior.y - shell.y;
+  // When exterior and interior share a center, enter from the surface above.
+  // Otherwise follow the direction from the exterior toward the named interior.
+  const horizontal = Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy);
+  const reverse = horizontal ? dx < 0 : dy < -12;
+  const center = (horizontal ? interior.x : interior.y) / 100;
+  const start = Math.max(.24, Math.min(.48, (reverse ? 1 - center : center) - .15));
+  const id = 'section-wipe-' + ++sectionMaskNumber;
+  const defs = append(frame, 'defs');
+  const gradient = append(defs, 'linearGradient', { id: id + '-edge', x1: 0, y1: 0, x2: 0, y2: 0 });
+  append(gradient, 'stop', { offset: 0, 'stop-color': 'white' });
+  append(gradient, 'stop', { offset: 1, 'stop-color': 'black' });
+  const mask = append(defs, 'mask', { id, x: 0, y: 0, width, height,
+    maskUnits: 'userSpaceOnUse', 'mask-type': 'luminance' });
+  append(mask, 'rect', { width, height, fill: 'url(#' + id + '-edge)' });
+  const axis = horizontal ? 'x' : 'y';
+  return (cue, within, reduced) => {
+    if (cue !== section.cue || within >= .68 || reduced) {
+      if (image.hasAttribute('mask')) image.removeAttribute('mask');
+      return;
+    }
+    const travel = start + (1 - start) * smooth(within / .68);
+    const edge = reverse ? 1 - travel : travel;
+    gradient.setAttribute(axis + '1', edge);
+    gradient.setAttribute(axis + '2', edge + (reverse ? -.065 : .065));
+    if (!image.hasAttribute('mask')) image.setAttribute('mask', 'url(#' + id + ')');
+  };
+}
+
+function buildSceneImage(group, scene, plate) {
+  const { width, height } = plate;
+  const frame = append(group, 'svg', { width, height, 'data-illustration': '', overflow: 'hidden' });
+  const image = append(frame, 'image', { href: plate.url, width, height, preserveAspectRatio: 'xMidYMid meet',
+    'data-scene-image': '', 'aria-label': plate.title });
+  const wipe = plate.section && createSectionWipe(frame, image, scene, plate);
+  const full = [0, 0, width, height];
+  // The image brief uses the same normalized subject positions. A detail
+  // shot can move closer. Shots explaining a relationship need the full frame.
+  const frames = scene.shots.map(shot => {
+    if (shot.action !== 'detail') return full;
+    const subject = scene.subjects[shot.subject];
+    if (!Number.isFinite(subject?.x) || !Number.isFinite(subject?.y)) return full;
+    const crop = .10;
+    return [width * crop * clamp(subject.x / 100), height * crop * clamp(subject.y / 100),
+      width * (1 - crop), height * (1 - crop)];
+  });
+  let previousCue, previousBox;
+  return (progress, reduced, index) => {
+    const cue = Math.max(0, Math.min(frames.length - 1, index));
+    const from = frames[cue - 1] || full;
+    const to = progress === 1 ? full : frames[cue];
+    const within = clamp(progress * frames.length - cue);
+    wipe?.(cue, within, reduced);
+    const fraction = reduced ? 1 : smooth(within / .55);
+    const viewBox = to.map((value, i) => (from[i] + (value - from[i]) * fraction).toFixed(2)).join(' ');
+    if (viewBox !== previousBox) {
+      frame.setAttribute('viewBox', viewBox);
+      previousBox = viewBox;
+    }
+    if (cue !== previousCue) {
+      frame.setAttribute('data-action', scene.shots[cue].action);
+      frame.setAttribute('data-cue', cue);
+      previousCue = cue;
+    }
+  };
+}
+
 export function mountStage(svg) {
   const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
   svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
   svg.setAttribute('hidden', '');
   let scene, key, group, beats, lastCue, bodyCue, tick = null, position = 0, bodyPosition = 0, compact = false;
-  let paintingIllustration = false;
+  let paintingIllustration = false, plate;
   function needsCompact() {
     const { width, height } = svg.getBoundingClientRect();
     if (scene?.type === 'eclipse' || scene?.type === 'balance') {
@@ -391,6 +463,12 @@ export function mountStage(svg) {
     tick = null;
     paintingIllustration = false;
     if (illustration && Array.isArray(scene.shots) && scene.shots.length) {
+      if (type === 'illustration' && plate) {
+        svg.setAttribute('viewBox', '0 0 ' + plate.width + ' ' + plate.height);
+        tick = buildSceneImage(group, scene, plate);
+        paintingIllustration = true;
+        return;
+      }
       if (compact) svg.setAttribute('viewBox', '0 0 400 ' + illustration.height);
       tick = illustration.build(group, scene, compact);
       if (typeof tick === 'function') {
@@ -436,21 +514,24 @@ export function mountStage(svg) {
     svg.setAttribute('hidden', '');
     svg.replaceChildren();
     scene = undefined;
+    plate = undefined;
     key = undefined;
     beats = null;
     svg.removeAttribute('data-storyboard');
     tick = null;
   }
   return {
-    show(next, nextPosition = 0, nextBodyPosition = nextPosition, nextBodyCue) {
+    show(next, nextPosition = 0, nextBodyPosition = nextPosition, nextBodyCue, nextPlate) {
       position = clamp(nextPosition);
       bodyPosition = clamp(nextBodyPosition);
       bodyCue = nextBodyCue;
       svg.removeAttribute('hidden');
-      if (!tick || scene !== next) {
+      if (!tick || scene !== next || plate !== nextPlate) {
         const nextKey = sceneKey(next);
+        const imageChanged = plate !== nextPlate;
         scene = next;
-        if (!tick || nextKey === null || nextKey !== key) build();
+        plate = nextPlate;
+        if (imageChanged || !tick || nextKey === null || nextKey !== key) build();
         key = nextKey;
       }
       paint();

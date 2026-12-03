@@ -192,11 +192,33 @@ body[data-cue=intro] #stage[data-storyboard] { visibility: hidden; }
 body:not([data-view=answer]) #subtitle { display: none; }
 .caption-pending { opacity: 0; }
 @media (prefers-reduced-motion: no-preference) {
-  body[data-view=answer][data-state=complete] #subtitle {
+  body[data-view=answer][data-state=complete]:not([data-illustrated-answer]) #subtitle {
     animation: caption-release 440ms ease-out 1260ms forwards;
   }
 }
 @keyframes caption-release { from { opacity: 1; } to { opacity: 0; } }
+#replay-scene {
+  position: absolute;
+  z-index: 3;
+  top: max(var(--edge), calc(env(safe-area-inset-top) + .4rem));
+  left: max(var(--gutter), calc(env(safe-area-inset-left) + .5rem));
+  display: flex;
+  gap: .4rem;
+  align-items: center;
+  min-height: var(--control-size);
+  padding: 0 .85rem;
+  border: 1px solid #c7bfa659;
+  border-radius: 2rem;
+  color: var(--ivory);
+  background: #0b0e16ed;
+  font: inherit;
+  font-size: .9rem;
+  cursor: pointer;
+}
+#replay-scene:disabled { color: #bcb8ae; cursor: default; }
+#replay-scene svg { width: 1.1rem; height: 1.1rem; }
+#replay-scene:disabled svg { display: none; }
+#replay-scene:focus-visible { outline: 2px solid var(--brass); outline-offset: 3px; }
 .input-controls {
   position: absolute;
   z-index: 3;

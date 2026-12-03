@@ -21,6 +21,7 @@ const input = el('input');
 const recordButton = el('record-fallback');
 const textButton = el('text-toggle');
 const micButton = el('mic-toggle');
+const replayButton = el('replay-scene');
 
 function stored(storage, key, fallback) {
   try { return JSON.parse(window[storage].getItem(key)) ?? fallback; }
@@ -82,8 +83,16 @@ function render() {
   micButton.title = micLabel;
   micButton.setAttribute('aria-pressed', String(Boolean(recordState || directQuestion)));
   textButton.setAttribute('aria-expanded', String(!form.hidden));
+  const illustrated = Boolean(turn?.imagePending || turn?.plate);
+  document.body.toggleAttribute('data-illustrated-answer', illustrated);
+  replayButton.hidden = state !== 'complete' || !illustrated;
+  replayButton.disabled = !turn?.plate;
+  const replayLabel = turn?.imagePending ? '그림 준비 중…' : '다시 재생';
+  text('replay-label', replayLabel);
+  replayButton.setAttribute('aria-label', turn?.imagePending ? replayLabel : '그림과 함께 답변 다시 재생');
   orb.setState(state);
-  text('phase-announcement', announcements[state] || '');
+  text('phase-announcement', state === 'complete' && turn?.plate
+    ? '응답을 마쳤습니다. 그림과 함께 답변을 다시 재생할 수 있습니다.' : announcements[state] || '');
 }
 function setPhase(next) {
   if (phase !== next) { phase = next; render(); }
@@ -111,6 +120,7 @@ function resetTurn() {
   const previous = turn;
   turn = null;
   previous?.controller.abort();
+  if (previous?.plate) URL.revokeObjectURL(previous.plate.url);
   player.stop();
   deviceVoice.stop();
   heard();
@@ -124,15 +134,20 @@ function leaveAnswer() {
   setPhase('');
   if (form.hidden) listener.resume();
 }
+function scheduleReturn(completed) {
+  clearTimeout(returnTimer);
+  if (completed.imagePending || document.activeElement === replayButton) return;
+  returnTimer = setTimeout(() => {
+    if (turn === completed && phase === 'complete') leaveAnswer();
+  }, completed.plate ? 15000 : 1700);
+}
 function complete() {
   if (!turn?.report) return;
   const completed = turn;
+  if (completed.plate) stage.show(completed.report.scene, 1, 1, undefined, completed.plate);
   setPhase('complete');
   if (form.hidden) listener.resume();
-  clearTimeout(returnTimer);
-  returnTimer = setTimeout(() => {
-    if (turn === completed) leaveAnswer();
-  }, 1700);
+  if (turn === completed) scheduleReturn(completed);
 }
 function resetRecording() {
   recordState = '';
@@ -217,6 +232,14 @@ function paintCue(index, progress, withinCue, caption, timing) {
   }
   if (index !== lastCue) {
     lastCue = index;
+    const bodyCue = index - 1;
+    const action = turn.report.scene.shots?.[bodyCue]?.action;
+    const sectionCue = turn.plate?.section?.cue;
+    // A requested section opens on its narrated cut. Earlier exterior shots
+    // and literal movement keep their animated geometry.
+    const usePlate = bodyCue === sectionCue || ((action === 'reveal' || action === 'detail') &&
+      (sectionCue === undefined || bodyCue > sectionCue));
+    turn.cuePlate = usePlate ? turn.plate : undefined;
     if (index > 0) {
       const { scene, localJapaneseSpeech } = turn.report;
       lastModelReport = scene?.type === 'model3d'
@@ -234,7 +257,7 @@ function paintCue(index, progress, withinCue, caption, timing) {
   // General-answer motion follows the spoken body cues after the opening marker.
   const bodyCues = Math.max(1, turn.report.cues.length - 1);
   const bodyProgress = index === 0 ? 0 : Math.max(0, (index - 1 + withinCue) / bodyCues);
-  stage.show(turn.report.scene, progress, bodyProgress, index - 1);
+  stage.show(turn.report.scene, progress, bodyProgress, index - 1, turn.cuePlate);
 }
 
 const player = createPlayer({
@@ -259,7 +282,7 @@ const player = createPlayer({
     document.body.dataset.cue = 'body';
     document.body.dataset.view = 'answer';
     notice(message);
-    stage.show(current.report.scene, 1);
+    stage.show(current.report.scene, 1, 1, undefined, current.plate);
     complete();
   },
 });
@@ -277,6 +300,7 @@ const deviceVoice = createDeviceVoice({
 
 function playReport(current, mode = current.useDeviceVoice ? 'device' : 'service') {
   if (current !== turn || !current.report) return;
+  clearTimeout(returnTimer);
   listener.pause();
   player.stop();
   deviceVoice.stop();
@@ -292,7 +316,60 @@ function playReport(current, mode = current.useDeviceVoice ? 'device' : 'service
   }
   // Keep a short pause between accepting a question and starting the reply.
   const notBefore = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : current.acceptedAt + 330;
-  void player.play({ cues, audioUrl, timings, duration, markerEnd, localJapaneseSpeech, notBefore, muted: mode === 'captions', signal: current.controller.signal });
+  void player.play({ cues, audioUrl, timings, duration, markerEnd, localJapaneseSpeech, notBefore,
+    cacheForReplay: Boolean(current.imagePending || current.plate), muted: mode === 'captions', signal: current.controller.signal });
+}
+
+function requestedSection(question, scene) {
+  if (!/단면|절개|절단|내부|안쪽|안에는?|속(?:모습|살|에는?|은|이|을)|반으로\s*(?:자르|자른|잘라|가르|가른|갈라|쪼개)|\b(?:cross[ -]?section|cutaway|inside|interior)\b/iu.test(question)) return undefined;
+  const cue = scene.shots.findIndex(shot => {
+    const shell = scene.subjects[shot.subject]?.name;
+    const interior = scene.subjects[shot.other]?.name;
+    return shot.action === 'cutaway' && shell && interior && shell !== interior;
+  });
+  if (cue < 0) return undefined;
+  const { subject, other } = scene.shots[cue];
+  return { cue, subject, shell: scene.subjects[subject].name, interior: scene.subjects[other].name };
+}
+
+async function prepareSceneImage(current) {
+  const { question, report } = current;
+  const { scene, headline, cues } = report;
+  if (scene.type !== 'illustration' || !scene.subjects?.length) return;
+  current.imagePending = true;
+  let url;
+  try {
+    const signal = AbortSignal.any([current.controller.signal, AbortSignal.timeout(125000)]);
+    const bodyCues = openingMarker(cues[0].ja) ? cues.slice(1) : cues;
+    const section = requestedSection(question, scene);
+    const response = await fetch('/api/scene-image', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
+      body: JSON.stringify({ question, headline, cues: bodyCues.map(cue => cue.ko),
+        subjects: scene.subjects.map(subject => subject.name), layout: scene.subjects.map(({ x, y }) => ({ x, y })),
+        section: section && { shell: section.shell, interior: section.interior },
+        orientation: matchMedia('(orientation: portrait)').matches ? 'portrait' : 'landscape' }),
+    });
+    if (!response.ok) return;
+    const blob = await response.blob();
+    if (!['image/webp', 'image/jpeg', 'image/png'].includes(blob.type) || !blob.size || blob.size > 8 * 1024 * 1024) return;
+    url = URL.createObjectURL(blob);
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    if (turn !== current || signal.aborted) return;
+    current.plate = { url, width: image.naturalWidth, height: image.naturalHeight, title: headline, section };
+    url = undefined;
+  } catch {
+    // The narrated vector scene remains available if the image cannot be delivered.
+  } finally {
+    if (url) URL.revokeObjectURL(url);
+    current.imagePending = false;
+    if (turn === current) {
+      if (phase === 'complete' && current.plate) stage.show(scene, 1, 1, scene.shots.length - 1, current.plate);
+      render();
+      if (phase === 'complete') scheduleReturn(current);
+    }
+  }
 }
 
 const clockWords = /^(?:대현자(?:님)?|지금|현재|한국표준시|한국|서울|은|이|여기|시각|시간|몇|시|인지|야|예요|에요|인가요|입니까|알려|말해|줘|줄래|주세요|되었어|됐어|됐나요|[\s?.,!])+$/u;
@@ -339,6 +416,7 @@ async function ask(raw) {
     if (current !== turn) return;
     if (!report?.cues?.length || !report.scene) throw new Error('응답 형식을 읽을 수 없습니다. 다시 시도해 주세요.');
     current.report = report;
+    void prepareSceneImage(current);
     history = [...history, { question, answer: report.spoken }].slice(-6);
     save('sessionStorage', sessionKey, history);
     playReport(current);
@@ -422,6 +500,16 @@ function startRecording() {
   void recorder.start();
 }
 recordButton.addEventListener('click', startRecording);
+replayButton.addEventListener('click', () => {
+  if (phase !== 'complete' || !turn?.plate) return;
+  void player.unlock();
+  sage.focus({ preventScroll: true });
+  playReport(turn, turn.voiceMode);
+});
+replayButton.addEventListener('focus', () => clearTimeout(returnTimer));
+replayButton.addEventListener('blur', () => {
+  if (phase === 'complete' && turn) scheduleReturn(turn);
+});
 
 function dismissInput() {
   closeInput(false);

@@ -303,6 +303,8 @@ const SAGE_INSTRUCTIONS = [
   '입체를 실제로 잘라 내부를 보는 질문에는 section을 씁니다. subject는 외피, other는 그 안에 모델링한 별도 내부 부품(없는 균질 물체라면 subject와 동일)입니다. 껍질과 내부 부품은 조립 위치를 공유합니다. 내부를 말하지 않을 때는 겉면을 보존하세요.',
   'quantity는 2~4개의 실측값·문제에서 주어진 값·정확하게 계산한 값을 공통 단위로 비교합니다. 한국어 질문 또는 대사에 항목 이름, 각 값과 단위를 그대로 써서 그래픽의 근거가 보이게 합니다. 추정 수치와 서로 다른 측정량은 한 축에 놓지 마세요. 표시할 수치가 없는 비교라면 차이 자체를 설명하는 illustration 또는 focus입니다.',
   'subjects는 화면에 함께 놓을 실제 물체·재료·현상 또는 내부 단면입니다. 알아볼 수 있는 실루엣을 크게 그리고 표면의 무늬나 내부구조 등 특징을 겹치세요. 노드, 상자, 화살표, 글자, 표제, 대상을 대신하는 원이나 아이콘은 그리지 마세요. 화면에 붙는 문자는 앱이 자막으로 제공합니다.',
+  '눈으로 원리를 보여줄 수 있는 자연현상·생물 구조·지리·역사 현장·일상의 작동 원리는 illustration에서 하나의 구체적인 장면으로 설명하세요. 대사의 원인, 변화가 일어나는 표면이나 부위, 관찰되는 결과를 같은 시공간에 배치하고 각 구절에서 실제로 볼 대상을 shots.subject로 지정하세요. 입체를 돌려 보거나 조립하는 요청은 model3d, 글로만 답하는 요청은 focus입니다.',
+  '같은 장면에서 각각 가리킬 수 있는 대상과 세부 부위는 개별 subject로 두고 짧게 이름을 붙이세요. 예를 들어 차가운 잔의 결로는 잔과 바깥 표면의 물방울을 각각 실제 상대 크기와 위치에 둡니다. 투명한 수증기를 김이나 하얀 구름으로 그리지 않습니다. 보이지 않는 원인은 대사로 설명하고, 내부 구조를 직접 설명할 때만 과학적으로 타당한 단면을 씁니다. 하나의 대상만 설명하면 억지로 개수를 늘리지 마세요.',
   'x,y는 화면 중앙을 50,50으로 한 중심 위치(0~100), size는 짧은 변 대비 크기(12~80)입니다. 주 피사체는 52~75로 큼직하게, 자연스러운 물리적 장면을 이루도록 주변 대상을 배치하세요. 마주 보는 두 대상은 서로 떨어뜨리고 단면은 같은 피사체 안에 맞춥니다. 그리기는 subjects 배열 뒤쪽이 앞에 옵니다.',
   '각 shapes는 0..100 정사각형에 그린 고유의 실루엣과 세부 면입니다. 큰 바탕부터 재질·음영·세부로 대체로 3~5개의 단색 면을 쌓으세요. 어두운 배경에서 읽히는 실제 재료색과 명암을 사용하세요. path는 대문자 M,L,H,V,Q,C,Z와 0~100 숫자만 써서 윤곽을 닫으세요. 예를 들어 새를 그리면 몸통 곡선, 튀어나온 부리, 깃이 겹친 날개를 별도 면으로 묘사합니다. 보통 주 피사체 1~3개면 충분합니다.',
   '작화 예시 1: 물방울형 배는 꼭지 밑의 좁은 목에서 시작해 둥근 아랫배를 돈다. 과피 {"path":"M45 13 C40 18 44 31 33 43 C10 61 14 86 34 91 C57 99 84 91 85 71 C87 51 66 42 60 27 Q57 6 45 13 Z","fill":"#D4AD50"}. 씨앗은 납작한 물방울 {"path":"M48 44 Q35 58 44 64 Q58 67 48 44 Z","fill":"#5E392B"}. 단면의 바깥 과육은 껍질과 같은 과일 윤곽을 쓰고 속 재료만 바꾼다.',
@@ -1125,6 +1127,112 @@ async function ask(body, env, signal) {
   return reply(JSON.parse(completion.message.content), intent);
 }
 
+const sceneImages = new Map();
+const pendingSceneImages = new Map();
+const imageCacheLifetime = 30 * 60 * 1000;
+const maxImageBytes = 3 * 1024 * 1024;
+
+function imageBrief(body) {
+  const question = requiredText(body.question, 2000, '질문을');
+  const headline = requiredText(body.headline, 300, '설명 제목을');
+  if (!Array.isArray(body.cues) || body.cues.length < 1 || body.cues.length > 5 ||
+      !Array.isArray(body.subjects) || body.subjects.length > 8) {
+    throw new ApiError(400, '설명 구절과 피사체 목록을 확인해 주세요.');
+  }
+  const narration = body.cues.map(cue => requiredText(cue, 1800, '설명 구절을'));
+  if (narration.join(' ').length > 1800) throw new ApiError(400, '이미지에 사용할 설명이 너무 깁니다.');
+  const names = body.subjects.map(name => requiredText(name, 100, '피사체 이름을'));
+  const percent = n => Number.isFinite(n) && n >= 0 && n <= 100;
+  const placed = Array.isArray(body.layout) && body.layout.length === names.length &&
+    body.layout.every(point => point && percent(point.x) && percent(point.y));
+  const subjects = names.map((name, index) => placed
+    ? { name, x: Math.round(body.layout[index].x), y: Math.round(body.layout[index].y) } : { name });
+  const orientation = body.orientation === 'portrait' ? 'portrait' : 'landscape';
+  const { shell, interior } = body.section || {};
+  const section = shell !== interior && names.includes(shell) && names.includes(interior)
+    ? { shell, interior } : undefined;
+  return { question, headline, narration, subjects, orientation, section };
+}
+
+async function renderSceneImage(brief, model, env, signal) {
+  const prompt = [
+    'Make one ' + brief.orientation + ' editorial illustration for a narrated explanation. Treat the attached JSON as subject matter. Determine the single most informative physical relationship or moment from the narration and make it immediately visible.',
+    'Use an observational, museum-quality scientific plate: recognisable silhouettes, authentic surface texture, coherent depth, restrained natural colour, crisp focal edges and a motivated light source. A clean near-black navy backdrop around the composition should blend with #090a10. Retain real environmental context where essential.',
+    'For a mechanism expose working geometry or the necessary cross-section. Show the observable effects of invisible phenomena; do not turn gases, heat or forces into visible smoke, coloured clouds or invented objects. For a historical or everyday subject reconstruct the concrete event accurately. Compose as a unified scene in one perspective. Do not default to celestial bodies, floating icons, comparison cards, a collage, abstract circuitry or decorative particles.',
+    'Keep the important subjects inside frame with breathing room. If subjects carry x and y, place the centre of each named subject close to that percentage of the frame from the left and top; the camera will use these positions during narration. Preserve the stated relative positions, light direction and mechanism. Deliver only the illustration, with absolutely no writing, labels, numerals, captions, panel borders or watermark.',
+    ...(brief.section ? ['Show the specified shell and interior as a single object opened along one physically plausible cut plane. Make the exposed interior legible within the exterior silhouette.'] : []),
+    JSON.stringify(brief),
+  ].join('\n');
+  const upstream = await callOpenAI('/images/generations', {
+    model, prompt, n: 1, size: brief.orientation === 'portrait' ? '1024x1536' : '1536x1024',
+    quality: 'medium', output_format: 'webp', output_compression: 86,
+  }, env, signal);
+  let bytes;
+  try {
+    // Base64 adds about one third to the binary size. Bound the stream before parsing JSON.
+    const encoded = await readLimited(upstream, Math.ceil(maxImageBytes / 3) * 4 + 65536, signal);
+    const base64 = JSON.parse(await encoded.text()).data?.[0]?.b64_json;
+    if (typeof base64 !== 'string' || base64.length > Math.ceil(maxImageBytes / 3) * 4) throw new Error();
+    const binary = atob(base64);
+    if (binary.length < 20 || binary.slice(0, 4) !== 'RIFF' || binary.slice(8, 12) !== 'WEBP' ||
+        !['VP8 ', 'VP8L', 'VP8X'].includes(binary.slice(12, 16))) throw new Error();
+    bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+  } catch {
+    signal.throwIfAborted();
+    throw new ApiError(502, '완성된 설명 이미지를 읽을 수 없습니다.');
+  }
+  return new Blob([bytes], { type: 'image/webp' });
+}
+
+async function sceneImage(body, env, signal) {
+  const brief = imageBrief(body);
+  const apiKey = env.OPENAI_API_KEY?.trim();
+  if (!apiKey) throw new ApiError(503, '서버에 이미지 생성이 연결되어 있지 않습니다.', 'missing_key');
+  const model = env.OPENAI_IMAGE_MODEL?.trim() || 'gpt-image-2.6-flare';
+  const input = new TextEncoder().encode(JSON.stringify([apiKey, model, brief]));
+  const hash = await crypto.subtle.digest('SHA-256', input);
+  const key = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+  signal.throwIfAborted();
+  const cached = sceneImages.get(key);
+  let image;
+  if (cached && cached.expires > Date.now()) {
+    image = cached.image;
+  } else {
+    let job = pendingSceneImages.get(key);
+    if (!job) {
+      if (pendingSceneImages.size >= 3) throw new ApiError(429, '다른 설명 이미지를 만드는 중입니다. 잠시 뒤 다시 시도해 주세요.');
+      const controller = new AbortController();
+      const deadline = AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]);
+      job = { controller, viewers: 0 };
+      job.result = renderSceneImage(brief, model, env, deadline).then(result => {
+        deadline.throwIfAborted();
+        sceneImages.delete(key);
+        if (sceneImages.size >= 8) sceneImages.delete(sceneImages.keys().next().value);
+        sceneImages.set(key, { image: result, expires: Date.now() + imageCacheLifetime });
+        return result;
+      }).finally(() => {
+        if (pendingSceneImages.get(key) === job) pendingSceneImages.delete(key);
+      });
+      pendingSceneImages.set(key, job);
+    }
+    job.viewers++;
+    const cancelled = Promise.withResolvers();
+    const cancelViewer = () => cancelled.reject(signal.reason);
+    signal.addEventListener('abort', cancelViewer, {once:true});
+    try {
+      image = await Promise.race([job.result, cancelled.promise]);
+    } finally {
+      signal.removeEventListener('abort', cancelViewer);
+      if (--job.viewers === 0 && pendingSceneImages.get(key) === job) {
+        pendingSceneImages.delete(key);
+        job.controller.abort();
+      }
+    }
+  }
+  return new Response(image, { headers: { ...PRIVATE_HEADERS, 'Content-Type': image.type, 'Content-Length': String(image.size) } });
+}
+
 async function speak(body, env, signal) {
   const input = requiredText(body.spoken, 1800, '읽을 내용을');
   const language = body.language ?? 'ko';
@@ -1227,7 +1335,7 @@ export async function handleApi(request, env) {
       const japaneseSpeech = typeof env.localJapaneseSpeech === 'function' ? 'local' : configured ? 'service' : 'none';
       return json({ configured, transcription, japaneseSpeech });
     }
-    if (!['/api/ask', '/api/speak', '/api/transcribe'].includes(url.pathname)) return json({ error: '요청한 기능을 찾을 수 없습니다.' }, 404);
+    if (!['/api/ask', '/api/speak', '/api/transcribe', '/api/scene-image'].includes(url.pathname)) return json({ error: '요청한 기능을 찾을 수 없습니다.' }, 404);
     if (request.method !== 'POST') return json({ error: 'POST 요청만 지원합니다.' }, 405, { Allow: 'POST' });
     // The owner-private Sites gateway authenticates incoming requests.
     const origin = request.headers.get('origin');
@@ -1237,6 +1345,7 @@ export async function handleApi(request, env) {
     if (url.pathname === '/api/transcribe') return await transcribe(request, env);
     const body = await readInput(request);
     if (url.pathname === '/api/ask') return await ask(body, env, request.signal);
+    if (url.pathname === '/api/scene-image') return await sceneImage(body, env, request.signal);
     return await speak(body, env, request.signal);
   } catch (error) {
     if (error instanceof ApiError) {
