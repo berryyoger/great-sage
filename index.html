@@ -14,7 +14,17 @@
     <p class="sr-only" id="phase-announcement" role="status" aria-atomic="true"></p>
     <button id="sage" type="button" aria-label="대현자 마이크 켜기" aria-describedby="guide">
       <span class="presence" aria-hidden="true">
-        <img id="orb" src="/assets/sage.svg" alt="" draggable="false">
+        <svg id="orb" viewBox="0 0 200 200" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round">
+          <g class="emblem-rim">
+            <use class="emblem-piece" href="/assets/sage.svg#rim-top"/>
+            <use class="emblem-piece" href="/assets/sage.svg#rim-right"/>
+            <use class="emblem-piece" href="/assets/sage.svg#rim-foot"/>
+          </g>
+          <use class="emblem-lattice" href="/assets/sage.svg#lattice"/>
+          <use class="emblem-joints" href="/assets/sage.svg#joints"/>
+          <g class="emblem-orbit"><use href="/assets/sage.svg#orbit-marks"/></g>
+          <use href="/assets/sage.svg#disc"/>
+        </svg>
       </span>
       <svg id="stage" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 400" hidden aria-hidden="true" focusable="false"></svg>
     </button>

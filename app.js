@@ -5,6 +5,8 @@ import { matchPreset, matchModelView } from './presets.js';
 import { createPlayer } from './playback.js';
 import { createDeviceVoice } from './device-voice.js';
 import { createQuestionRecorder } from './record-question.js';
+import { mountCaptions } from './captions.js';
+import { openingMarker } from './speech-markers.js';
 
 const el = id => document.getElementById(id);
 const orb = mountOrb(el('orb'));
@@ -12,7 +14,7 @@ const stage = mountStage(el('stage'));
 const sessionKey = 'sage:turns:1';
 const micKey = 'sage:mic';
 const sage = el('sage');
-const subtitle = el('subtitle');
+const captions = mountCaptions(el('subtitle'));
 const form = el('form');
 const input = el('input');
 const recordButton = el('record-fallback');
@@ -43,11 +45,6 @@ let phase = '';
 let turn = null;
 let lastModelReport = null;
 let lastCue = -1;
-let captionProgress = 0;
-let captionPageHeight = 0;
-let captionPageCount = 1;
-let captionMaxScroll = 0;
-let visibleCaptionPage = -1;
 let returnTimer;
 let feedbackTimer;
 let inputRevision = 0;
@@ -117,7 +114,7 @@ function resetTurn() {
   deviceVoice.stop();
   heard();
   lastCue = -1;
-  text('subtitle', '');
+  captions.set('');
   notice();
 }
 function leaveAnswer() {
@@ -205,26 +202,7 @@ function closeInput(focusSage = true, clearDraft = true) {
   render();
   if (focusSage) sage.focus({ preventScroll: true });
 }
-function showCaptionPage(progress) {
-  captionProgress = progress;
-  if (captionPageCount <= 1) return;
-  const page = Math.min(Math.floor(progress * captionPageCount), captionPageCount - 1);
-  if (page === visibleCaptionPage) return;
-  subtitle.scrollTop = Math.min(page * captionPageHeight, captionMaxScroll);
-  visibleCaptionPage = page;
-}
-
-function measureCaption() {
-  captionPageHeight = subtitle.clientHeight;
-  const height = subtitle.scrollHeight;
-  captionPageCount = captionPageHeight ? Math.ceil((height - 1) / captionPageHeight) : 1;
-  captionMaxScroll = Math.max(0, height - captionPageHeight);
-  visibleCaptionPage = -1;
-  showCaptionPage(captionProgress);
-}
-new ResizeObserver(measureCaption).observe(subtitle);
-
-function paintCue(index, progress, withinCue, caption) {
+function paintCue(index, progress, withinCue, caption, timing) {
   // The playback clock reaches cue zero at speech onset. Keep the preparation
   // shot visible through decoding and the opening silence.
   if (!turn?.report || index < 0) return;
@@ -245,14 +223,12 @@ function paintCue(index, progress, withinCue, caption) {
         : null;
     }
     const cue = turn.report.cues[index];
-    const intro = index === 0 && /^(?:解|問|答|かい|もん)[。．.!?？]*$/u.test(cue?.ja.trim() || '');
+    const intro = index === 0 && openingMarker(cue?.ja);
     document.body.dataset.cue = intro ? 'intro' : 'body';
-    text('subtitle', caption ?? cue?.ko ?? '');
-    subtitle.scrollTop = 0;
-    captionProgress = 0;
-    measureCaption();
+    const dialogue = index > 0 && (turn.report.kind === 'clarify' || turn.report.cues[0].ja === '了。');
+    captions.set(caption ?? cue?.ko ?? '', timing?.pauses, dialogue);
   }
-  showCaptionPage(withinCue);
+  captions.paint(withinCue);
   // General-answer motion follows the spoken body cues after the opening marker.
   const bodyCues = Math.max(1, turn.report.cues.length - 1);
   const bodyProgress = index === 0 ? 0 : Math.max(0, (index - 1 + withinCue) / bodyCues);
@@ -277,7 +253,7 @@ const player = createPlayer({
       playReport(current, 'device');
       return;
     }
-    text('subtitle', current.report.spoken);
+    captions.set(current.report.spoken);
     document.body.dataset.cue = 'body';
     document.body.dataset.view = 'answer';
     notice(message);
@@ -288,6 +264,7 @@ const player = createPlayer({
 
 const deviceVoice = createDeviceVoice({
   onCue: paintCue,
+  onMarker: signal => player.playFallbackChime(signal),
   onEnd: complete,
   onError() {
     if (turn?.voiceMode !== 'device') return;
@@ -304,7 +281,7 @@ function playReport(current, mode = current.useDeviceVoice ? 'device' : 'service
   current.voiceMode = mode;
   lastCue = -1;
   idle();
-  text('subtitle', '');
+  captions.set('');
   setPhase('preparing');
   const { cues, audioUrl, timings, duration, markerEnd, localJapaneseSpeech } = current.report;
   if (mode === 'device') {

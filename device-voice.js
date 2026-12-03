@@ -1,12 +1,8 @@
+import { openingMarker } from './speech-markers.js';
+
 const VOICE_DISCOVERY_MS = 800;
 const START_TIMEOUT_MS = 2000;
 const PROGRESS_INTERVAL_MS = 80;
-
-function openingReading(text) {
-  if (/^(?:解|かい)[。．.！!？?]*$/u.test(text)) return 'かい。';
-  if (/^(?:問|もん)[。．.！!？?]*$/u.test(text)) return 'もん。';
-  return null;
-}
 
 // Short native utterances bound the wait if the platform swallows an end event.
 // A long caption still advances as one cue across all of its utterances.
@@ -34,7 +30,7 @@ function japaneseVoice(synth) {
 // settle the entire turn. stop() and AbortSignal cancel silently.
 // onCue(index, overallProgress, withinCue) follows native start/end events.
 // Intermediate motion is an estimate, anchored by native boundary events.
-export function createDeviceVoice({ onCue, onEnd, onError }) {
+export function createDeviceVoice({ onCue, onMarker, onEnd, onError }) {
   let active;
 
   function release(turn, cancelSpeech) {
@@ -76,6 +72,7 @@ export function createDeviceVoice({ onCue, onEnd, onError }) {
       turn.utterance = utterance;
       const isCurrent = () => active === turn && turn.utterance === utterance;
       let started = false;
+      let startedAt;
       let anchorTime;
       let anchorFraction = 0;
       let fraction = 0;
@@ -98,7 +95,8 @@ export function createDeviceVoice({ onCue, onEnd, onError }) {
       utterance.onstart = () => {
         if (!isCurrent() || started) return;
         started = true;
-        anchorTime = performance.now();
+        startedAt = anchorTime = performance.now();
+        if (cue.marker && partIndex === 0) onMarker?.(turn.signal);
         timeout(Math.max(4200, estimatedMs * 3 + 1500), '기기 음성이 도중에 응답을 멈췄습니다.');
         turn.ticker = setInterval(tick, PROGRESS_INTERVAL_MS);
         emit(0);
@@ -126,7 +124,9 @@ export function createDeviceVoice({ onCue, onEnd, onError }) {
         if (partIndex + 1 < cue.parts.length) {
           turn.timer = setTimeout(() => speak(turn, index, partIndex + 1, offset + text.length), 0);
         } else if (index + 1 < turn.cues.length) {
-          turn.timer = setTimeout(() => speak(turn, index + 1, 0, 0), cue.marker ? 700 : 180);
+          let gap = cue.marker ? 200 : 180;
+          if (cue.marker?.interval) gap = Math.max(40, startedAt + cue.marker.interval * 1000 - performance.now());
+          turn.timer = setTimeout(() => speak(turn, index + 1, 0, 0), gap);
         } else {
           release(turn, false);
           onEnd();
@@ -154,8 +154,8 @@ export function createDeviceVoice({ onCue, onEnd, onError }) {
         return;
       }
       const value = cue.ja.trim();
-      const marker = index === 0 && openingReading(value);
-      const spoken = marker || value;
+      const marker = index === 0 && openingMarker(value);
+      const spoken = marker ? marker.reading : value;
       turn.cues.push({ before: turn.length, length: spoken.length, parts: speechParts(spoken), marker });
       turn.length += spoken.length;
     }

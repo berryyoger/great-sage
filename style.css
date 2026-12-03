@@ -115,7 +115,40 @@ body[data-view=answer] .presence::before { display: none; }
 body[data-view=answer][data-state=speaking] .presence { visibility: visible; }
 body[data-view=answer] #orb {
   display: block;
-  opacity: calc(.95 + .05 * var(--voice-level, 0));
+  overflow: visible;
+  color: #f5f1e8;
+}
+.emblem-rim { opacity: calc(.73 + .25 * var(--voice-level, 0)); }
+.emblem-lattice { opacity: calc(.48 + .48 * var(--voice-level, 0)); }
+.emblem-joints {
+  color: #cae5d9;
+  opacity: calc(.52 + .48 * var(--voice-level, 0));
+}
+.emblem-orbit {
+  opacity: calc(.72 + .26 * var(--voice-level, 0));
+  transform: rotate(var(--orbit-angle, 0deg));
+  transform-origin: 100px 100px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  body[data-state=speaking] .emblem-piece {
+    transform-origin: 100px 100px;
+    animation: emblem-assemble 440ms cubic-bezier(.17,.67,.24,1) var(--arrival, 0ms) backwards;
+  }
+  .emblem-piece:nth-child(1) { --from-x: -9px; --from-y: -12px; --from-angle: -9deg; }
+  .emblem-piece:nth-child(2) { --from-x: 13px; --from-y: -2px; --from-angle: 6deg; --arrival: 55ms; }
+  .emblem-piece:nth-child(3) { --from-x: -6px; --from-y: 13px; --from-angle: -5deg; --arrival: 105ms; }
+  body[data-state=speaking] :is(.emblem-lattice,.emblem-joints,.emblem-orbit > use) {
+    transform-origin: 100px 100px;
+    animation: emblem-develop 320ms ease-out 145ms backwards;
+  }
+}
+@keyframes emblem-assemble {
+  from { opacity: 0; transform: translate(var(--from-x),var(--from-y)) rotate(var(--from-angle)); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes emblem-develop {
+  from { opacity: 0; transform: scale(.9); }
+  to { transform: none; }
 }
 body:not([data-view=answer]) #stage { display: none; }
 body[data-cue=intro] #stage[data-storyboard] { visibility: hidden; }
@@ -144,6 +177,13 @@ body[data-cue=intro] #stage[data-storyboard] { visibility: hidden; }
   text-shadow: 0 1px .65rem #000;
 }
 body:not([data-view=answer]) #subtitle { display: none; }
+.caption-pending { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  body[data-view=answer][data-state=complete] #subtitle {
+    animation: caption-release 440ms ease-out 1260ms forwards;
+  }
+}
+@keyframes caption-release { from { opacity: 1; } to { opacity: 0; } }
 .input-controls {
   position: absolute;
   z-index: 3;

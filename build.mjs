@@ -5,7 +5,7 @@ process.chdir(fileURLToPath(new URL('.', import.meta.url)));
 const resources = {};
 const scripts = ['app', 'orb', 'voice', 'presets', 'stage', 'scenes', 'celestial', 'diagram', 'semantic-symbol',
   'illustration', 'illustration-materials', 'pastry-cutaway', 'sound-cutaway', 'model3d', 'model3d-shapes',
-  'playback', 'phrase-ending', 'sound-design', 'record-question', 'device-voice'];
+  'playback', 'phrase-ending', 'sound-design', 'speech-dynamics', 'speech-markers', 'captions', 'record-question', 'device-voice'];
 for (const [file, type] of [
   ['index.html', 'text/html; charset=utf-8'], ['style.css', 'text/css; charset=utf-8'],
   ...scripts.map(name => [name + '.js', 'text/javascript; charset=utf-8']),
@@ -60,6 +60,7 @@ const handler = `export default {fetch(request, env) {
   return path.startsWith('/api/') ? handleApi(request, env) : serveResource(request, path);
 }};`;
 await mkdir('dist/server', {recursive:true});
+await copyFile('speech-markers.js', 'dist/server/speech-markers.js');
 await mkdir('dist/.openai', {recursive:true});
 await writeFile('dist/server/index.js', [api, 'const resources = ' + JSON.stringify(resources) + ';', serveResource.toString(), handler].join('\n'));
 await copyFile('.openai/hosting.json','dist/.openai/hosting.json');

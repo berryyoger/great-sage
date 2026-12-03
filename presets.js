@@ -125,7 +125,7 @@ export function matchModelView(question, previous) {
   const [view, ko, ja] = viewpoints[match[1]];
   const spoken = '같은 모형을 ' + ko + '에서 본 모습입니다.';
   return { kind: 'answer', headline: spoken, spoken, details: [], localJapaneseSpeech: previous.localJapaneseSpeech,
-    cues: [{ ja: '解。', ko: '해.' }, { ja: '同じ模型を' + ja + 'から見た様子です。', ko: spoken }],
+    cues: [{ ja: '了。', ko: '알겠습니다.' }, { ja: '同じ模型を' + ja + 'から見た様子です。', ko: spoken }],
     scene: { type: 'model3d', objects: previous.scene.objects, cueCount: 1,
       shots: [{ action: previous.view === view ? 'show' : 'orbit', subject: 0, other: 0,
         axis: 'y', fromView: previous.view || 'threeQuarter', view }] } };

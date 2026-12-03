@@ -136,6 +136,7 @@ export function mountOrb(emblem) {
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   const host = emblem.parentElement;
   let state = 'off', level = 0, previous = 0, elapsed = 0, frame = 0;
+  let outputLevel = 0, outputTime = 0, orbitAngle = 0;
   let plate;
   const geometry = ctx ? projection() : null;
 
@@ -164,10 +165,21 @@ export function mountOrb(emblem) {
     previous = 0;
     paint(performance.now());
   }
+  function resetVoice() {
+    outputLevel = 0;
+    outputTime = 0;
+    orbitAngle = 0;
+    host.style.removeProperty('--voice-level');
+    host.style.removeProperty('--orbit-angle');
+  }
+  function motionChanged() {
+    resetVoice();
+    refresh();
+  }
   const observer = new ResizeObserver(() => { resize(); refresh(); });
   if (canvas) observer.observe(canvas);
   document.addEventListener('visibilitychange', refresh);
-  reduced.addEventListener('change', refresh);
+  reduced.addEventListener('change', motionChanged);
   resize();
   refresh();
 
@@ -176,19 +188,32 @@ export function mountOrb(emblem) {
       if (state === next) return;
       state = next;
       level = 0;
-      host.style.removeProperty('--voice-level');
+      resetVoice();
       refresh();
     },
     setInputLevel(value) { level = clamp(Number(value) || 0); },
     setOutputLevel(value) {
-      const intensity = reduced.matches ? 0 : clamp(Number(value) || 0);
-      host.style.setProperty('--voice-level', intensity.toFixed(2));
+      if (state !== 'speaking' || reduced.matches) return;
+      const now = performance.now();
+      const intensity = Math.round(clamp(Number(value) || 0) * 100) / 100;
+      const seconds = outputTime ? Math.min((now - outputTime) / 1000, .1) : 0;
+      outputTime = now;
+      // The satellites travel only as the recorded voice supplies energy.
+      // The spacing of the syllables remains visible as pauses in that motion.
+      if (seconds && intensity > .025) {
+        orbitAngle = (orbitAngle + 32 * intensity * seconds) % 360;
+        host.style.setProperty('--orbit-angle', orbitAngle.toFixed(2) + 'deg');
+      }
+      if (intensity !== outputLevel) {
+        host.style.setProperty('--voice-level', intensity.toFixed(2));
+        outputLevel = intensity;
+      }
     },
     destroy() {
       cancelAnimationFrame(frame);
       observer.disconnect();
       document.removeEventListener('visibilitychange', refresh);
-      reduced.removeEventListener('change', refresh);
+      reduced.removeEventListener('change', motionChanged);
     },
   };
 }

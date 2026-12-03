@@ -1,8 +1,64 @@
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
+const { checkSpeechEnvelope, checkAnswerMarkers, checkPagedCaption } = require('./qa-speech-dynamics.cjs');
 
 const address = process.argv[2] || 'http://127.0.0.1:3000/';
 const captions = ['해.', '달이 태양과 지구 사이에 들어와', '태양의 일부나 전부가 가려지기 때문입니다.'];
+
+// Meter the real destination independently of the signal used for the emblem.
+// Otherwise the chime itself could make a silent marker look like speech.
+function observePlayback() {
+  const qa = window.playbackQA = { peaks: {}, gapFrames: [], openingSamples: [], voicePeak: 0, sources: [], sceneChanges: 0 };
+  const connect = AudioNode.prototype.connect;
+  AudioNode.prototype.connect = function (target) {
+    if (target === this.context.destination && this instanceof GainNode) {
+      const meter = this.context.createAnalyser();
+      meter.fftSize = 512;
+      connect.call(this, meter);
+      const wave = new Float32Array(meter.fftSize);
+      const sample = () => {
+        const caption = document.getElementById('subtitle')?.textContent;
+        if (caption) {
+          meter.getFloatTimeDomainData(wave);
+          const rms = Math.sqrt(wave.reduce((sum, v) => sum + v * v, 0) / wave.length);
+          qa.peaks[caption] = Math.max(qa.peaks[caption] || 0, rms);
+          const marker = qa.sources.find(source => source.trimmed);
+          const host = document.getElementById('orb')?.parentElement;
+          if (marker && host && document.body.dataset.view === 'answer') {
+            const elapsed = this.context.currentTime - marker.when - .022;
+            const level = Number(host.style.getPropertyValue('--voice-level')) || 0;
+            qa.voicePeak = Math.max(qa.voicePeak, level);
+            if (qa.openingSamples.length < 12) qa.openingSamples.push([elapsed,caption,level]);
+            if (elapsed > .44 && elapsed < .68) qa.gapFrames.push({ level, rms });
+          }
+        }
+        requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+    }
+    return connect.apply(this, arguments);
+  };
+  const start = AudioBufferSourceNode.prototype.start;
+  AudioBufferSourceNode.prototype.start = function (when, offset = 0, duration) {
+    const buffer = this.buffer;
+    if (buffer?.length > 1) {
+      const pcm = buffer.getChannelData(0);
+      const energy = (seconds, count) => {
+        const first = Math.floor(seconds * buffer.sampleRate);
+        let sum = 0;
+        for (let i = first; i < Math.min(first + count, pcm.length); i++) sum += pcm[i] * pcm[i];
+        return Math.sqrt(sum / count);
+      };
+      const length = duration ?? buffer.duration;
+      const window = Math.round(buffer.sampleRate * .01);
+      let peak = 0;
+      for (let t = offset; t < offset + length; t += .01) peak = Math.max(peak, energy(t, window));
+      qa.sources.push({ when, offset, length, rate:this.playbackRate.value, trimmed: Number.isFinite(duration), peak,
+        bodyTail: energy(.74, window) });
+    }
+    return start.apply(this, arguments);
+  };
+}
 
 async function checkViewport(browser, width, height) {
   const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'no-preference' });
@@ -14,25 +70,7 @@ async function checkViewport(browser, width, height) {
     if (path === '/api/speak' || /^\/assets\/.*\.(mp3|wav)$/u.test(path)) audioFiles.push([path, response.status()]);
   });
   try {
-    await page.addInitScript(() => {
-      const peaks = {};
-      const clipStarts = [];
-      const start = AudioBufferSourceNode.prototype.start;
-      AudioBufferSourceNode.prototype.start = function (when, offset, duration) {
-        if (Number.isFinite(duration)) clipStarts.push(when);
-        return start.apply(this, arguments);
-      };
-      const sample = AnalyserNode.prototype.getFloatTimeDomainData;
-      AnalyserNode.prototype.getFloatTimeDomainData = function (output) {
-        sample.call(this, output);
-        const caption = document.getElementById('subtitle')?.textContent;
-        if (!caption) return;
-        let power = 0;
-        for (const value of output) power += value * value;
-        peaks[caption] = Math.max(peaks[caption] || 0, Math.sqrt(power / output.length));
-      };
-      window.playbackQA = { peaks, clipStarts, sceneChanges: 0 };
-    });
+    await page.addInitScript(observePlayback);
 
     await page.goto(address);
     await page.waitForFunction(() => {
@@ -95,19 +133,30 @@ async function checkViewport(browser, width, height) {
     }
     await page.waitForFunction(() => document.body.dataset.view === 'idle' &&
       !document.getElementById('subtitle').textContent, undefined, { timeout: 15000 });
-    const { peaks, clipStarts, sceneChanges } = await page.evaluate(() => window.playbackQA);
+    const { peaks, sources, sceneChanges, gapFrames, voicePeak, openingSamples } = await page.evaluate(() => window.playbackQA);
     for (const caption of captions) assert.ok(peaks[caption] > 0.004, 'No speech output for ' + caption);
     assert.deepEqual(audioFiles.sort(), [
       ['/assets/eclipse-condition.mp3', 200], ['/assets/eclipse-result.mp3', 200], ['/assets/kai.wav', 200],
     ], 'The offline example must play its three local clips');
-    assert.equal(clipStarts.length, 3);
-    // All three clips have the same pre-roll. The first direct sound lasts
-    // 252 ms, followed by a 700 ms rest before the explanation begins.
-    const markerToBody = clipStarts[1] - clipStarts[0];
-    assert.ok(Math.abs(markerToBody - .952) < .01, 'Unexpected time from opening cue to body: ' + markerToBody);
+    const spoken = sources.filter(s => s.trimmed);
+    const chimes = sources.filter(s => !s.trimmed);
+    assert.equal(spoken.length, 3);
+    assert.ok(spoken.every(s => s.peak > .01), 'A scheduled voice clip contained no speech signal');
+    assert.equal(chimes.length, 1, 'Expected one opening chime');
+    const [chime] = chimes;
+    const markerToBody = spoken[1].when - spoken[0].when;
+    // The source includes the original 22 ms speech pre-roll. The chime
+    // starts with the marker onset and its own envelope crosses into the body.
+    assert.ok(Math.abs(markerToBody - .740) < .01, 'Unexpected marker-to-body time: ' + markerToBody);
+    assert.ok(Math.abs(chime.when - spoken[0].when - .022) < .008, 'Chime does not open with the marker');
+    assert.ok(Math.abs(chime.length - 1.15) < .01 && chime.bodyTail > .00001 &&
+      chime.bodyTail < chime.peak * .3, 'Missing or overbearing chime tail during the explanation');
+    assert.ok(voicePeak > .25 && gapFrames.some(frame => frame.level < .04 && frame.rms > .0002),
+      'Expected the emblem to rest during the chime tail: ' + JSON.stringify({voicePeak,gapFrames,openingSamples}));
     assert.ok(sceneChanges > 2, 'No changing eclipse illustration');
     assert.deepEqual(errors, [], 'Browser errors');
-    return { viewport: width + '×' + height, cues, peakRms: peaks, markerToBody, sceneChanges, returnedToIdle: true };
+    return { viewport: width + '×' + height, cues, peakRms: peaks, markerToBody,
+      chimeSeconds: chime.length, sceneChanges, returnedToIdle: true };
   } finally {
     await page.close();
   }
@@ -116,6 +165,7 @@ async function checkViewport(browser, width, height) {
 async function checkMissingConclusion(browser) {
   const page = await browser.newPage();
   try {
+    await page.addInitScript(observePlayback);
     await page.route('**/assets/eclipse-result.mp3', route => route.fulfill({ status: 404 }));
     let speechCalls = 0;
     page.on('request', request => { if (new URL(request.url()).pathname === '/api/speak') speechCalls++; });
@@ -129,10 +179,22 @@ async function checkMissingConclusion(browser) {
     await page.locator('#subtitle').getByText('햇빛을 가리기 때문입니다.', { exact: true }).waitFor();
     await page.waitForFunction(() => document.body.dataset.view === 'idle' && !document.getElementById('subtitle').textContent);
     assert.equal(speechCalls, 0);
+    const sources = await page.evaluate(() => window.playbackQA.sources);
+    const parts = sources.filter(source => source.trimmed);
+    assert.equal(parts.length,2,'The fallback master should keep both original speech regions');
+    const [marker,body] = parts;
+    const markerOnset = marker.when + (.065 - marker.offset) / marker.rate;
+    const bodyOnset = body.when + (.948 - body.offset) / body.rate;
+    assert.ok(Math.abs(bodyOnset-markerOnset-.740)<.008, 'Fallback master lost the new opening interval');
+    const chimes = sources.filter(source => !source.trimmed);
+    assert.equal(chimes.length,1,'A fallback to the recorded master must not double the chime');
+    assert.ok(Math.abs(chimes[0].when-markerOnset)<.008);
   } finally { await page.close(); }
 }
 
 (async () => {
+  await checkSpeechEnvelope();
+  await checkAnswerMarkers();
   const launch = process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : { channel: 'chrome' };
   const browser = await chromium.launch({ ...launch, headless: true, args: ['--mute-audio'] });
   try {
@@ -141,6 +203,9 @@ async function checkMissingConclusion(browser) {
     }
     await checkMissingConclusion(browser);
     console.log('Offline fallback master and its original caption passed');
+    for (const [width,height] of [[1440,900],[390,844]]) {
+      console.log('Subtitle paging', await checkPagedCaption(browser,address,width,height));
+    }
   } finally {
     await browser.close();
   }

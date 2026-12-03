@@ -1,3 +1,5 @@
+import { openingMarker } from './speech-markers.js';
+
 const API_ROOT = 'https://api.openai.com/v1';
 const PRIVATE_HEADERS = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' };
 const NODE_SYMBOLS = ['none', 'wave', 'particles', 'rays', 'droplet', 'cloud', 'leaf', 'thermometer', 'clock', 'storage', 'signal', 'document'];
@@ -288,7 +290,7 @@ const SAGE_INSTRUCTIONS = [
   'cues는 차례로 재생될 본문입니다. 각 구절마다 ja에는 일본어 음성 대사, ko에는 같은 뜻의 자연스럽고 간결한 한국어 자막을 씁니다. 수치와 고유명사가 두 언어에서 일치해야 합니다.',
   '일본어는 자연스러운 표준어 존댓말로, 불필요한 인사 없이 차분하게 판정하거나 설명합니다. 완결된 짧은 문장을 우선하고 필요하면 의미가 나뉘는 절에서 끊으세요. 보통 1~3구절, 최대 5구절입니다. 자막 전체는 보통 300자 이내입니다.',
   'ja는 소리 내어 읽을 대사입니다. 다음 구절에 이어지는 절 끝은 「、」, 결론은 「。」, 확인 질문은 「？」로 씁니다. 문맥에 따라 한자의 독음이 달라지거나 약어의 읽기가 불분명할 때는 해당 낱말을 그 뜻에 맞는 일본어 가나로 풀어 씁니다.',
-  '첫 「解。」 또는 「問。」은 서버가 붙입니다. cues에 이 표지나 독음을 포함하지 마세요.',
+  '첫 발화 표식은 서버가 붙입니다. cues에 표식이나 그 독음을 쓰지 마세요. 사실을 명확한 예·아니요로 확인하는 질문일 때만 두 언어의 첫 본문에 짧게 판정한 다음 이유를 이으세요. 불확실하거나 조건에 따라 달라지면 바로 그 조건을 말하세요.',
   'headline은 한국어로 쓴 짧고 구체적인 결론입니다. details는 한국어 보충 설명이며 유용한 근거나 예시만 최대 3개입니다. 불필요하면 빈 배열입니다.',
   '질문과 직전 대화가 무엇을 알고 싶어 하는지 먼저 판단하고, 실제 답에 도움이 되는 장면 형식을 고릅니다. 실물의 입체 형태, 부품 배치·조립·회전, 뒷면이나 위에서 본 모습, 입체기하는 model3d가 적합합니다. 평면에서의 흐름·단면·일상의 절차는 illustration, 같은 측정량의 값을 비교할 때는 quantity, 번역문·계산 결과·짧은 사실·확인·인사는 focus로 답합니다. 역사·언어·추상 개념도 실제 답에 나온 구체적인 사례를 그릴 수 있으면 illustration을 쓰고, 비유를 꾸며야만 그림이 될 때는 focus에서 핵심 표현을 보여줍니다. 후속 질문은 직전에 말한 대상을 공유합니다.',
   'model3d는 가로 x, 위 y, 관찰자를 향한 z의 우수계입니다. 기본 도형의 at는 조립한 상태에서의 절대 중심 [-3,3], size는 x,y,z 전체 폭·높이·깊이, rotate는 각 축의 도 단위 회전입니다. 몸체, 홈, 축, 손잡이 등 대상을 알아보는 부분을 실제 비례와 재질색으로 결합하세요. 질문에서 따로 설명할 부품은 고정되어 있어도 각각 독립 object이며 같은 조립 위치에서 맞닿습니다. 그 부품의 세부 요소만 한 object의 parts에 묶습니다. 기계 작동을 설명할 때는 함께 움직이는 회전체와 고정부를 나눕니다. 기본 입체 하나의 성질을 묻는 경우에는 해당 도형 한 개면 충분합니다.',
@@ -327,6 +329,33 @@ const OPENING_CUES = {
   answer: { ja: '解。', ko: '해.' },
   clarify: { ja: '問。', ko: '문.' },
 };
+
+function confirmationOpening(question, first) {
+  const query = question.normalize('NFKC').trim().replace(/[?!.…]+$/u, '').trim();
+  // Only direct yes/no questions qualify. A polite request or quotation can
+  // also elicit “yes” without the speaker affirming a proposition.
+  const openQuestion = /누구|누가|무엇|뭐|무슨|어떻|어떻게|어디|언제|얼마|몇|어느|어떤|왜|아니면|또는|혹은|번역|통역|(?:한국|일본|영|중국)어로|[“”‘’「」"'?]/u;
+  const choices = /(?:인가요?|일까요?|이에요|예요|이야|야)[,\s]+\S.{0,30}(?:인가요?|일까요?|이에요|예요|이야|야)$/u;
+  const request = /(?:말해|알려|설명|추천|정리|보여|그려|만들|그리|부탁|불러|대답|표시|도와).{0,14}(?:줄|주|줘|수\s*있|가능|래|세요|겠)|(?:해\s*줄|해\s*주|해\s*줘|주시겠|주실래)/u;
+  if (openQuestion.test(query) || choices.test(query) || request.test(query)) return null;
+  const explicit = /(?:맞(?:아(?:요)?|지|죠|나요?|습니까)|(?:사실|아니|이|인)가요?|나요|(?:습|입|합|됩)니까|[을일할될]까(?:요)?|죠)$/u.test(query);
+  if (!explicit && !(/[?？]\s*$/u.test(question) && /(?:니|나|야|지|해|돼|어|아)(?:요)?$/u.test(query))) return null;
+  const yes = /^(?:네|예|맞습니다|맞아요|그렇습니다|그래요)(?:[.,!，。！]\s*|$)/u;
+  const no = /^(?:아니요|아니오|아닙니다|아니에요|그렇지\s*않습니다|맞지\s*않습니다)(?:[.,!，。！]\s*|$)/u;
+  const affirmative = yes.exec(first.ko);
+  const ko = affirmative || no.exec(first.ko);
+  if (!ko) return null;
+  const jaYes = /^(?:はい|そうです|その通りです|ええ)(?:[、。！!,]\s*|$)/u;
+  const jaNo = /^(?:いいえ|違います|そうではありません)(?:[、。！!,]\s*|$)/u;
+  if ((affirmative ? jaNo : jaYes).test(first.ja)) return null;
+  const ja = (affirmative ? jaYes : jaNo).exec(first.ja);
+  const bodyKo = first.ko.slice(ko[0].length).trim();
+  if ((affirmative ? no : yes).test(bodyKo) ||
+      /^(?:(?:경우|조건|상황)에\s*따라|꼭\s*그렇지는|확실하지|단정하)|겠습니다|드릴게요|할게요|요청하신/u.test(bodyKo)) return null;
+  const bodyJa = ja ? first.ja.slice(ja[0].length).trim() : first.ja;
+  return { marker: affirmative ? {ja:'是。', ko:'긍정.'} : {ja:'否。', ko:'부정.'},
+    first: bodyKo && bodyJa ? {ko:bodyKo, ja:bodyJa} : first };
+}
 
 class ApiError extends Error {
   constructor(status, message, code) {
@@ -1043,12 +1072,13 @@ function formatReport(report, intent, question) {
   const cues = report.cues.map(({ ja, ko }) => ({ ja: ja.trim(), ko: ko.trim() }));
   const spoken = cues.map(cue => cue.ko).join(' ');
   if (spoken.length > 1800) throw new ApiError(502, '답변이 너무 깁니다. 질문을 나누어 다시 시도해 주세요.');
+  const verdict = report.kind === 'answer' ? confirmationOpening(question, cues[0]) : null;
   return {
     kind: report.kind,
     headline: report.headline.trim(),
     spoken,
     details: report.details.map(line => line.trim()).filter(Boolean).slice(0, 3),
-    cues: [OPENING_CUES[report.kind], ...cues],
+    cues: verdict ? [verdict.marker, verdict.first, ...cues.slice(1)] : [OPENING_CUES[report.kind], ...cues],
     scene: report.kind === 'clarify'
       ? formatScene({ type: 'focus', labels: [report.headline] }, report.headline, cues)
       : formatScene(report.scene, report.headline, cues, intent, question),
@@ -1102,8 +1132,8 @@ async function speak(body, env, signal) {
   const model = env.OPENAI_TTS_MODEL || 'gpt-4o-mini-tts';
   const legacyVoiceModel = ['tts-1', 'tts-1-hd'].includes(model);
   const voice = env.OPENAI_TTS_VOICE || (legacyVoiceModel ? 'nova' : 'marin');
-  const marker = language === 'ja' && /^(?:解|問|かい|もん)[。．.!！?？]*$/u.test(input);
-  const speechText = marker ? (/^(?:解|かい)/u.test(input) ? 'かい。' : 'もん。') : input;
+  const marker = language === 'ja' && openingMarker(input);
+  const speechText = marker ? marker.reading : input;
   if (language === 'ja' && typeof env.localJapaneseSpeech === 'function') {
     const result = await env.localJapaneseSpeech(speechText, signal);
     if (result.error) throw new ApiError(result.status, result.error);
@@ -1112,7 +1142,7 @@ async function speak(body, env, signal) {
   const payload = { model, input: speechText, voice, response_format: 'mp3' };
   if (!legacyVoiceModel && language === 'ja') {
     if (marker) {
-      payload.instructions = '日本語の合図を一語だけ、澄んだ女性の声で発音する。二モーラを約四分の一秒でひと続きに、自然な高さで明瞭に。入力以外は一切読まない。';
+      payload.instructions = '日本語の合図を一語だけ、澄んだ女性の声で短く発音する。入力の仮名どおりに、自然な高さで明瞭に。入力以外は一切読まない。';
     } else {
       payload.instructions = JAPANESE_SPEECH_INSTRUCTIONS + japanesePhraseEnding(input);
       payload.speed = 1.12;

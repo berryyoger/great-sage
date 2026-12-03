@@ -6,7 +6,7 @@ import argparse
 parser=argparse.ArgumentParser(description='Synthesize editable Japanese takes with the stock F1 voice.')
 parser.add_argument('model_dir',type=Path)
 parser.add_argument('--output',type=Path,default=Path(__file__).resolve().parent/'build'/'new-takes')
-parser.add_argument('--only',nargs='+',choices=['opener','mon-take','eclipse-first','eclipse-last','eclipse-disk','weight-first','weight-last'],help='Generate only the named takes')
+parser.add_argument('--only',nargs='+',choices=['opener','mon-take','ryo','ze','hi','eclipse-first','eclipse-last','eclipse-disk','weight-first','weight-last'],help='Generate only the named takes')
 args=parser.parse_args()
 model=args.model_dir
 args.output.mkdir(parents=True,exist_ok=True)
@@ -20,6 +20,9 @@ gen.num_steps=16
 phrases=[
  ('opener','かい。',.97,32),
  ('mon-take','もん。',.97,32),
+ ('ryo','りょう。',.97,32),
+ ('ze','ぜ。',.97,32),
+ ('hi','ひ。',.97,32),
  ('eclipse-first','月が太陽と地球の間に入り、',.97,32),
  ('eclipse-last','そのひかりを さえぎる ためです。',.84,81),
  ('eclipse-disk','たいようのいちぶやぜんぶが隠れるためです。',.93,47),

@@ -280,9 +280,14 @@ async function checkViewFollowup(page) {
     await page.locator('#text-toggle').click();
     await page.locator('#input').fill('그 모형을 뒤에서 보여줘.');
     await page.locator('#input').press('Enter');
+    await page.locator('#subtitle').getByText('알겠습니다.', {exact:true}).waitFor();
     await page.waitForFunction(() => document.body.dataset.cue === 'body' &&
       document.querySelector('#stage [data-model3d]')?.dataset.view === 'back' &&
-      document.querySelector('#subtitle')?.textContent.includes('뒤'));
+      document.querySelector('#subtitle')?.textContent.includes('뒤') &&
+      document.querySelector('#subtitle .caption-pending'));
+    const fullCaption = await page.locator('#subtitle').textContent();
+    await page.waitForFunction(text => document.querySelector('#subtitle')?.textContent === text &&
+      !document.querySelector('#subtitle .caption-pending'), fullCaption);
     assert.equal(generated, 0, 'A viewpoint-only follow-up regenerated the model');
     await page.waitForFunction(() => document.body.dataset.view === 'idle' && !document.querySelector('#subtitle').textContent);
   } finally { page.off('request', count); }
