@@ -129,7 +129,7 @@ export function shapePhraseEnding(context, buffer, span, role) {
   const observed = 12 * Math.log2(frames[1].period / frames.at(-2).period) * direction;
   const strength = Math.min(1, Math.max(0, (3.5 - observed) / 2));
   if (strength < 0.1) return buffer;
-  const semitones = direction * strength * (role === 'question' ? 0.85 : 1.1);
+  const semitones = direction * strength * (role === 'question' ? 0.85 : 1.8);
   const samples = stop - start;
   const weights = new Float32Array(samples);
   const sums = Array.from({ length: numberOfChannels }, () => new Float32Array(samples));

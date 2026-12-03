@@ -56,14 +56,14 @@ def japanese_clauses(text):
         yield clause
 
 
-def synthesize(spoken):
+def synthesize(spoken, marker=False):
     clauses = [s for s in japanese_clauses(spoken) if any(c.isalnum() for c in s)]
     if not clauses:
         raise ValueError("No speakable text")
     voice = load_voice()
     generation = sherpa.GenerationConfig()
     generation.sid = 0  # Stock F1, as used in the authored 解 recording.
-    generation.speed = .95
+    generation.speed = .95 if marker else 1.07
     generation.num_steps = 16
     generation.extra = {"lang": "ja", "seed": "32"}
     output = io.BytesIO()
@@ -84,7 +84,7 @@ def synthesize(spoken):
                 samples[:ramp] *= np.linspace(0, 1, ramp)
                 samples[-ramp:] *= np.linspace(1, 0, ramp)
             if i:
-                wav.writeframesraw(bytes(2 * round(.10 * rate)))
+                wav.writeframesraw(bytes(2 * round(.075 * rate)))
             wav.writeframesraw(np.round(np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes())
     return output.getvalue()
 
@@ -96,7 +96,7 @@ def main():
         raise ValueError("Invalid speech request")
     # Third-party diagnostics must never enter the binary stdout protocol.
     with redirect_stdout(sys.stderr):
-        data = synthesize(spoken.strip())
+        data = synthesize(spoken.strip(), marker=request.get("marker") is True)
     sys.stdout.buffer.write(data)
 
 

@@ -56,10 +56,35 @@ test('a section plate identifies the exterior and interior from the named subjec
   assert.equal((await request(input)).status, 200);
 });
 
+test('a second shot is composed for its clause and cached separately from the overview', async t => {
+  const input = { ...brief, cues: ['찬 표면에 물방울이 맺힙니다.', '작은 물방울끼리 합쳐집니다.'],
+    subjects: ['유리잔', '물방울'] };
+  const insert = { cue: 1, subject: 1 };
+  const prompts = [];
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    prompts.push(JSON.parse(options.body).prompt);
+    return imageResponse();
+  });
+  assert.equal((await request(input)).status, 200);
+  assert.equal((await request({ ...input, insert })).status, 200);
+  assert.equal((await request({ ...input, insert })).status, 200);
+  assert.equal(prompts.length, 2);
+  const overview = JSON.parse(prompts[0].split('\n').at(-1));
+  assert.deepEqual(overview.narration, input.cues);
+  assert.equal(overview.subjects[0].x, input.layout[0].x);
+  const detail = JSON.parse(prompts[1].split('\n').at(-1));
+  assert.deepEqual(detail, { subject: '물방울', caption: input.cues[1] });
+  for (const omitted of [input.question, input.headline, input.cues[0], input.subjects[0], 'breathing room', 'whole narration']) {
+    assert.ok(!prompts[1].includes(omitted), 'Detail prompt should omit overview context: ' + omitted);
+  }
+  assert.match(prompts[1], /extreme close-up/i);
+});
+
 test('invalid inputs and absent configuration are handled before generation', async t => {
   const upstream = t.mock.method(globalThis, 'fetch', async () => assert.fail('Unexpected upstream call'));
   for (const invalid of [{ question: 'x'.repeat(2001) }, { cues: [] }, { cues: ['x'.repeat(1801)] },
-    { cues: ['x'.repeat(900), 'y'.repeat(900)] }, { subjects: [{}] }]) {
+    { cues: ['x'.repeat(900), 'y'.repeat(900)] }, { subjects: [{}] },
+    { insert: { cue: 12, subject: 0 } }, { cues: ['a', 'b'], insert: { cue: 1, subject: -1 } }]) {
     assert.equal((await request({ ...brief, ...invalid })).status, 400);
   }
   assert.equal((await request(brief, {})).status, 503);

@@ -10,6 +10,7 @@ import av
 import numpy as np
 import parselmouth
 from parselmouth.praat import call
+from narration_tempo import brisk_narration
 
 
 RATE = 44100
@@ -110,6 +111,13 @@ def write_mp3(path, samples):
             container.mux(packet)
 
 
+def pace_master(master):
+    # Both archived edits start the body at .948 s. Preserve the marker, its
+    # original decay, and the body onset used when the player splits the master.
+    split = round(.948 * RATE)
+    return np.concatenate((master[:, :split], brisk_narration(master[:, split:], RATE)), axis=1)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scene", choices=PHRASES)
@@ -118,4 +126,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.master.resolve() == args.output.resolve():
         parser.error("Use a separate output so the source master can be reproduced")
-    write_mp3(args.output, shape(read_master(args.master), args.scene))
+    write_mp3(args.output, pace_master(shape(read_master(args.master), args.scene)))

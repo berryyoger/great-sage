@@ -11,6 +11,7 @@ import wave
 
 import av
 import numpy as np
+from narration_tempo import brisk_narration
 
 
 HERE = Path(__file__).resolve().parent
@@ -26,14 +27,17 @@ def encode(source, output):
     with wave.open(str(source)) as reader:
         if (reader.getnchannels(), reader.getsampwidth(), reader.getframerate()) != (1, 2, 44100):
             raise ValueError(f"Expected mono 44.1 kHz PCM16 in {source}")
+        rate = reader.getframerate()
+        pcm = np.frombuffer(reader.readframes(reader.getnframes()), dtype="<i2").astype(np.float32) / 32768
+        speech = brisk_narration(pcm.reshape(1, -1), rate)
         with av.open(str(output), "w") as container:
-            stream = container.add_stream("libmp3lame", rate=reader.getframerate())
+            stream = container.add_stream("libmp3lame", rate=rate)
             stream.layout = "mono"
             stream.bit_rate = 160000
-            while pcm := reader.readframes(1152):
-                samples = np.frombuffer(pcm, dtype="<i2").reshape(1, -1)
-                frame = av.AudioFrame.from_ndarray(samples, format="s16", layout="mono")
-                frame.sample_rate = reader.getframerate()
+            for start in range(0, speech.shape[1], 1152):
+                block = np.ascontiguousarray(speech[:, start:start + 1152])
+                frame = av.AudioFrame.from_ndarray(block, format="fltp", layout="mono")
+                frame.sample_rate = rate
                 for packet in stream.encode(frame):
                     container.mux(packet)
             for packet in stream.encode(None):

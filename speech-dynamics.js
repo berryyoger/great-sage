@@ -42,7 +42,7 @@ export function analyseSpeechPlan({ starts, duration, clips }) {
   const cues = starts.map((start, index) => {
     const span = (starts[index + 1] ?? duration) - start;
     const pauses = [];
-    let heard = false, quiet = 0;
+    let heard = false, quiet = 0, lastVoice = 0;
     for (let i = 0; (i + .5) * WINDOW < span; i++) {
       if (levelAt(start + (i + .5) * WINDOW) < .12) {
         if (heard) quiet++;
@@ -52,9 +52,10 @@ export function analyseSpeechPlan({ starts, duration, clips }) {
         if (quiet >= 4) pauses.push((i - quiet / 2) * WINDOW / span);
         quiet = 0;
         heard = true;
+        lastVoice = (i + 1) * WINDOW;
       }
     }
-    return { pauses };
+    return { pauses, duration: span, voicedEnd: Math.min(lastVoice, span) };
   });
   return { levelAt, cues };
 }

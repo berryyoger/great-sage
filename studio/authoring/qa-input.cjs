@@ -50,7 +50,7 @@ async function exercise(browser, width, height) {
     const activate = locator => mobile ? locator.tap() : locator.click();
 
     async function verifyAnswer(count) {
-      await page.locator('#subtitle').getByText('해.', { exact: true }).waitFor();
+      await page.locator('#answer-glyph').waitFor();
       const turns = await page.evaluate(() => JSON.parse(sessionStorage.getItem('sage:turns:1') || '[]'));
       assert.equal(turns.length, count, 'Each submission must add exactly one answer');
       assert.equal(turns.at(-1).question, question);
@@ -130,7 +130,7 @@ async function exercise(browser, width, height) {
     await fallback.waitFor({ timeout: 8000 });
     await fallback.fill(question);
     await activate(unsupported.locator('#form button[type=submit]'));
-    await unsupported.locator('#subtitle').getByText('해.', { exact: true }).waitFor();
+    await unsupported.locator('#answer-glyph').waitFor();
 
     console.log(`${width}×${height} passed: text button, Korean IME/Enter, direct speech, switch/cancel, denied and unsupported microphone`);
   } finally { await context.close(); }

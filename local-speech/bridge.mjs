@@ -10,7 +10,7 @@ const worker = file('synthesize.py');
 // CPU engines, including when several browser tabs ask a question.
 const lanes = Array.from({ length: 2 }, () => ({ count: 0, tail: Promise.resolve() }));
 
-function render(spoken, signal) {
+function render(spoken, signal, marker) {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     const child = execFile(python, ['-I', worker], {
@@ -24,15 +24,15 @@ function render(spoken, signal) {
       resolve({ bytes });
     });
     child.stdin.on('error', () => { /* execFile reports early exit. */ });
-    child.stdin.end(JSON.stringify({ spoken }), 'utf8');
+    child.stdin.end(JSON.stringify({ spoken, marker }), 'utf8');
   });
 }
 
-function synthesize(spoken, signal) {
+function synthesize(spoken, signal, marker = false) {
   const lane = lanes.reduce((a, b) => a.count <= b.count ? a : b);
   if (lane.count >= 6) return { status: 429, error: '음성 합성 중입니다. 잠시 뒤 다시 시도해 주세요.' };
   lane.count++;
-  const result = lane.tail.then(() => render(spoken, signal));
+  const result = lane.tail.then(() => render(spoken, signal, marker));
   lane.tail = result.then(() => {}, () => {}).finally(() => { lane.count--; });
   return result;
 }

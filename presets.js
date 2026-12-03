@@ -11,13 +11,13 @@ const eclipse = {
   scene: { type: 'eclipse', labels: ['태양', '달', '지구'] },
   cues: [
     { ja: '解。', ko: '해.' },
-    { ja: '月が太陽と地球の間に入り、', ko: '달이 태양과 지구 사이에 들어와', clip: '/assets/eclipse-condition.mp3', speechDuration: 2.072 },
-    { ja: '太陽の一部や全部が隠れるためです。', ko: '태양의 일부나 전부가 가려지기 때문입니다.', clip: '/assets/eclipse-result.mp3', speechDuration: 3.376, masterCaption: '햇빛을 가리기 때문입니다.' },
+    { ja: '月が太陽と地球の間に入り、', ko: '달이 태양과 지구 사이에 들어와', clip: '/assets/eclipse-condition.mp3', speechDuration: 1.856 },
+    { ja: '太陽の一部や全部が隠れるためです。', ko: '태양의 일부나 전부가 가려지기 때문입니다.', clip: '/assets/eclipse-result.mp3', speechDuration: 3.000, masterCaption: '햇빛을 가리기 때문입니다.' },
   ],
   audioUrl: '/assets/eclipse.mp3',
   markerEnd: 0.348,
-  timings: [0.065, 0.948, 3.390],
-  duration: 5.933,
+  timings: [0.065, 0.948, 3.128],
+  duration: 5.399,
 };
 
 const weight = {
@@ -28,13 +28,13 @@ const weight = {
   scene: { type: 'balance', labels: ['1 kg', '1,000 g'] },
   cues: [
     { ja: '解。', ko: '해.' },
-    { ja: 'どちらも同じ重さです。', ko: '둘 다 무게가 같습니다.', clip: '/assets/weight-comparison.mp3', speechDuration: 1.488 },
-    { ja: '千グラムは、一キログラムに相当します。', ko: '1,000그램은 1킬로그램에 해당합니다.', clip: '/assets/weight-result.mp3', speechDuration: 2.688 },
+    { ja: 'どちらも同じ重さです。', ko: '둘 다 무게가 같습니다.', clip: '/assets/weight-comparison.mp3', speechDuration: 1.344 },
+    { ja: '千グラムは、一キログラムに相当します。', ko: '1,000그램은 1킬로그램에 해당합니다.', clip: '/assets/weight-result.mp3', speechDuration: 2.408 },
   ],
   audioUrl: '/assets/weight.mp3',
   markerEnd: 0.348,
-  timings: [0.065, 0.948, 2.757],
-  duration: 6.117,
+  timings: [0.065, 0.948, 2.563],
+  duration: 5.563,
 };
 
 // Keep the whole utterance anchored. A date, an object, a third quantity, or a

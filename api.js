@@ -320,12 +320,12 @@ const SAGE_INSTRUCTIONS = [
 const KOREAN_SPEECH_INSTRUCTIONS =
   '표준 한국어로 차분하고 또렷하게 읽어 주세요. 일정한 속도와 절제된 억양을 유지하고, 문장 사이를 짧게 쉬세요. 과장된 연기나 인사말을 추가하지 마세요.';
 const JAPANESE_SPEECH_INSTRUCTIONS =
-  '標準日本語の短い報告を、芯のある澄んだ女性の声で淡々と読む。速さは普通のニュース程度で一秒に八モーラほど。句の最初の子音は一拍目からはっきり発音する。助詞は前の語に寄せ、読点まではひと息で。入力された台詞だけを読む。';
+  '標準日本語の短い報告を、芯のある澄んだ女性の声で読む。最初の拍から声を前に出し、結論の語に軽く重心を置く。助詞は前の語につなぎ、意味のまとまりを軽快にひと息で言い切る。条件や推定を示す語も明瞭に読み、入力された台詞だけを読む。';
 
 function japanesePhraseEnding(text) {
   if (/[、,，]$/u.test(text)) return '次に続く節。最後の拍まで音の高さを保ち、そのまま次の言葉に渡す。';
   if (/(?:[?？]|(?:です|ます|でした|ました|ません|しょう)か[。．.]?)$/u.test(text)) return '確認の問いとして、最後の拍だけをわずかに上げる。';
-  return '判定の結び。最後の二、三拍で静かに音を下げ、末尾を伸ばさずに声を収める。';
+  return '報告の結び。最後の二拍で音程を自然に下げ、息声に逃がさず、最後の子音まで短く言い切る。';
 }
 const OPENING_CUES = {
   answer: { ja: '解。', ko: '해.' },
@@ -1151,18 +1151,34 @@ function imageBrief(body) {
   const { shell, interior } = body.section || {};
   const section = shell !== interior && names.includes(shell) && names.includes(interior)
     ? { shell, interior } : undefined;
-  return { question, headline, narration, subjects, orientation, section };
+  let insert;
+  if (body.insert != null) {
+    const { cue, subject } = body.insert;
+    if (!Number.isInteger(cue) || cue < 1 || cue >= narration.length || !Number.isInteger(subject) ||
+        subject < 0 || subject >= names.length) throw new ApiError(400, '세부 그림의 설명 구절과 대상을 확인해 주세요.');
+    insert = { cue, subject };
+  }
+  return { question, headline, narration, subjects, orientation, section, insert };
 }
 
 async function renderSceneImage(brief, model, env, signal) {
-  const prompt = [
-    'Make one ' + brief.orientation + ' editorial illustration for a narrated explanation. Treat the attached JSON as subject matter. Determine the single most informative physical relationship or moment from the narration and make it immediately visible.',
+  const focus = brief.insert && {
+    subject: brief.subjects[brief.insert.subject].name, caption: brief.narration[brief.insert.cue],
+  };
+  const prompt = (focus ? [
+    'Make one ' + brief.orientation + ' extreme close-up for a documentary explanation. The JSON identifies the physical subject and the single event being narrated. Compose from the local point where that event happens.',
+    'Place the camera directly at the contact surface, opening or moving material described by the caption. Look along or across the interaction so its two sides can be distinguished. Fill the frame edge to edge with this working detail; let the parent object extend well beyond the frame. The change itself must dominate the image even at thumbnail size.',
+    'Render the actual local material, surface texture and physically plausible lighting. If the stated process is internal, use a tight sectional view at that specific site. For an invisible process, show its local observable effect. Deliver a single text-free image.',
+    JSON.stringify(focus),
+  ] : [
+    'Make one ' + brief.orientation + ' editorial illustration for a narrated explanation. Treat the attached JSON as subject matter.',
+    'Show the single most informative physical relationship or moment from the whole narration. If subjects have x and y coordinates, place each named subject close to those percentages of the frame from the left and top; the camera will use these positions during narration.',
     'Use an observational, museum-quality scientific plate: recognisable silhouettes, authentic surface texture, coherent depth, restrained natural colour, crisp focal edges and a motivated light source. A clean near-black navy backdrop around the composition should blend with #090a10. Retain real environmental context where essential.',
     'For a mechanism expose working geometry or the necessary cross-section. Show the observable effects of invisible phenomena; do not turn gases, heat or forces into visible smoke, coloured clouds or invented objects. For a historical or everyday subject reconstruct the concrete event accurately. Compose as a unified scene in one perspective. Do not default to celestial bodies, floating icons, comparison cards, a collage, abstract circuitry or decorative particles.',
-    'Keep the important subjects inside frame with breathing room. If subjects carry x and y, place the centre of each named subject close to that percentage of the frame from the left and top; the camera will use these positions during narration. Preserve the stated relative positions, light direction and mechanism. Deliver only the illustration, with absolutely no writing, labels, numerals, captions, panel borders or watermark.',
+    'Keep the important subjects inside frame with breathing room. Preserve the physical relationships and mechanism. Deliver only the illustration, with absolutely no writing, labels, numerals, captions, panel borders or watermark.',
     ...(brief.section ? ['Show the specified shell and interior as a single object opened along one physically plausible cut plane. Make the exposed interior legible within the exterior silhouette.'] : []),
     JSON.stringify(brief),
-  ].join('\n');
+  ]).join('\n');
   const upstream = await callOpenAI('/images/generations', {
     model, prompt, n: 1, size: brief.orientation === 'portrait' ? '1024x1536' : '1536x1024',
     quality: 'medium', output_format: 'webp', output_compression: 86,
@@ -1243,17 +1259,17 @@ async function speak(body, env, signal) {
   const marker = language === 'ja' && openingMarker(input);
   const speechText = marker ? marker.reading : input;
   if (language === 'ja' && typeof env.localJapaneseSpeech === 'function') {
-    const result = await env.localJapaneseSpeech(speechText, signal);
+    const result = await env.localJapaneseSpeech(speechText, signal, Boolean(marker));
     if (result.error) throw new ApiError(result.status, result.error);
     return new Response(result.bytes, { headers: { ...PRIVATE_HEADERS, 'Content-Type': 'audio/wav' } });
   }
   const payload = { model, input: speechText, voice, response_format: 'mp3' };
+  if (language === 'ja' && !marker) payload.speed = legacyVoiceModel ? 1.12 : 1.23;
   if (!legacyVoiceModel && language === 'ja') {
     if (marker) {
       payload.instructions = '日本語の合図を一語だけ、澄んだ女性の声で短く発音する。入力の仮名どおりに、自然な高さで明瞭に。入力以外は一切読まない。';
     } else {
       payload.instructions = JAPANESE_SPEECH_INSTRUCTIONS + japanesePhraseEnding(input);
-      payload.speed = 1.12;
     }
   } else if (!legacyVoiceModel) {
     payload.instructions = KOREAN_SPEECH_INSTRUCTIONS;

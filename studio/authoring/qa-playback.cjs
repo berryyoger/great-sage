@@ -3,12 +3,12 @@ const { chromium } = require('playwright');
 const { checkSpeechEnvelope, checkAnswerMarkers, checkPagedCaption } = require('./qa-speech-dynamics.cjs');
 
 const address = process.argv[2] || 'http://127.0.0.1:3000/';
-const captions = ['해.', '달이 태양과 지구 사이에 들어와', '태양의 일부나 전부가 가려지기 때문입니다.'];
+const captions = ['', '달이 태양과 지구 사이에 들어와', '태양의 일부나 전부가 가려지기 때문입니다.'];
 
 // Meter the real destination independently of the signal used for the emblem.
 // Otherwise the chime itself could make a silent marker look like speech.
 function observePlayback() {
-  const qa = window.playbackQA = { peaks: {}, gapFrames: [], openingSamples: [], voicePeak: 0, sources: [], sceneChanges: 0 };
+  const qa = window.playbackQA = { peaks: {}, gapFrames: [], openingSamples: [], voicePeak: 0, sources: [], sceneChanges: 0, eclipseShots: [] };
   const connect = AudioNode.prototype.connect;
   AudioNode.prototype.connect = function (target) {
     if (target === this.context.destination && this instanceof GainNode) {
@@ -18,10 +18,12 @@ function observePlayback() {
       const wave = new Float32Array(meter.fftSize);
       const sample = () => {
         const caption = document.getElementById('subtitle')?.textContent;
-        if (caption) {
+        const playingKai = document.body.dataset.cue === 'kai' && document.body.dataset.state === 'speaking';
+        if (caption || playingKai) {
+          const cue = playingKai ? '「解」' : caption;
           meter.getFloatTimeDomainData(wave);
           const rms = Math.sqrt(wave.reduce((sum, v) => sum + v * v, 0) / wave.length);
-          qa.peaks[caption] = Math.max(qa.peaks[caption] || 0, rms);
+          qa.peaks[cue] = Math.max(qa.peaks[cue] || 0, rms);
           const marker = qa.sources.find(source => source.trimmed);
           const host = document.getElementById('orb')?.parentElement;
           if (marker && host && document.body.dataset.view === 'answer') {
@@ -85,6 +87,10 @@ async function checkViewport(browser, width, height) {
       new MutationObserver(() => {
         if (document.body.dataset.view === 'answer' && stage.getClientRects().length) {
           window.playbackQA.sceneChanges++;
+          const shot = stage.querySelector('[data-eclipse-shot]')?.dataset.eclipseShot;
+          if (shot && window.playbackQA.eclipseShots.at(-1)?.shot !== shot) {
+            window.playbackQA.eclipseShots.push({ shot, caption: document.getElementById('subtitle').textContent });
+          }
         }
       }).observe(stage, { attributes: true, childList: true, subtree: true });
     });
@@ -94,8 +100,9 @@ async function checkViewport(browser, width, height) {
 
     const cues = [];
     for (const caption of captions) {
-      const element = page.locator('#subtitle').filter({ hasText: caption });
-      await element.waitFor({ timeout: 16000 });
+      const element = page.locator('#subtitle');
+      const shown = caption ? element.getByText(caption, { exact: true }) : answerGlyph;
+      await shown.waitFor({ timeout: 16000 });
       const cue = await element.evaluate(el => {
         const boundary = el.getBoundingClientRect();
         const range = document.createRange();
@@ -133,14 +140,21 @@ async function checkViewport(browser, width, height) {
           glyph: glyphVisible ? glyph.textContent.trim() : null, glyphFits, glyphCenterOffset, marker,
           sceneVisible: !!stage.firstElementChild && stage.checkVisibility(visibility) };
       });
-      assert.ok(cue.fits, 'Clipped caption: ' + caption);
+      if (caption) assert.ok(cue.fits, 'Clipped caption: ' + caption);
       assert.equal(cue.text, caption);
-      assert.equal(cue.glyph, caption === captions[0] ? '解' : null, 'Unexpected glyph during ' + caption);
+      assert.equal(cue.glyph, caption === captions[0] ? '「解」' : null, 'Unexpected glyph during ' + caption);
       if (caption === captions[0]) {
         assert.ok(cue.glyphFits, '解 should fit in the viewport without covering the caption');
         assert.ok(Math.abs(cue.glyphCenterOffset.x) <= 2 && Math.abs(cue.glyphCenterOffset.y) <= 2,
           '解 should be centered in the viewport: ' + JSON.stringify(cue.glyphCenterOffset));
-        assert.ok(!cue.marker.visible && !cue.sceneVisible, 'Only 解 and its caption should open the answer');
+        assert.ok(!cue.marker.visible && !cue.sceneVisible, 'The brackets and kanji must open the answer on their own');
+        const quotes = await answerGlyph.locator('.kai-quote').evaluateAll(nodes => nodes.map(node => {
+          const effect = node.getAnimations()[0]?.effect;
+          const frames = effect?.getKeyframes();
+          return frames?.length >= 2 && frames[0].clipPath !== frames.at(-1).clipPath &&
+            frames[0].translate !== frames.at(-1).translate;
+        }));
+        assert.deepEqual(quotes, [true, true], 'Both Japanese corner brackets should animate into place');
       } else {
         assert.ok(cue.sceneVisible, 'The eclipse illustration should return for the explanation');
         const mark = cue.marker;
@@ -152,8 +166,10 @@ async function checkViewport(browser, width, height) {
     await page.waitForFunction(() => document.body.dataset.view === 'idle' &&
       !document.getElementById('subtitle').textContent, undefined, { timeout: 15000 });
     assert.equal(await answerGlyph.isVisible(), false, '解 should be hidden after playback');
-    const { peaks, sources, sceneChanges, gapFrames, voicePeak, openingSamples } = await page.evaluate(() => window.playbackQA);
-    for (const caption of captions) assert.ok(peaks[caption] > 0.004, 'No speech output for ' + caption);
+    const { peaks, sources, sceneChanges, gapFrames, voicePeak, openingSamples, eclipseShots } = await page.evaluate(() => window.playbackQA);
+    assert.deepEqual(eclipseShots, [{ shot: 'alignment', caption: captions[1] }, { shot: 'shadow', caption: captions[1] },
+      { shot: 'observation', caption: captions[2] }], 'Eclipse views should follow the narrated change of perspective');
+    for (const cue of ['「解」', ...captions.slice(1)]) assert.ok(peaks[cue] > 0.004, 'No speech output for ' + cue);
     assert.deepEqual(audioFiles.sort(), [
       ['/assets/eclipse-condition.mp3', 200], ['/assets/eclipse-result.mp3', 200], ['/assets/kai.wav', 200],
     ], 'The offline example must play its three local clips');
@@ -182,7 +198,7 @@ async function checkViewport(browser, width, height) {
 }
 
 async function checkMissingConclusion(browser) {
-  const page = await browser.newPage();
+  const page = await browser.newPage({ reducedMotion: 'reduce' });
   try {
     await page.addInitScript(observePlayback);
     await page.route('**/assets/eclipse-result.mp3', route => route.fulfill({ status: 404 }));
@@ -194,6 +210,10 @@ async function checkMissingConclusion(browser) {
     const backup = page.waitForResponse(response => new URL(response.url()).pathname === '/assets/eclipse.mp3');
     await page.locator('#input').press('Enter');
     assert.equal((await backup).status(), 200);
+    const opening = page.locator('#answer-glyph');
+    await opening.waitFor();
+    assert.equal(await page.locator('#subtitle').textContent(), '');
+    assert.equal(await opening.evaluate(el => el.getAnimations({subtree: true}).length), 0);
     // The earlier master says that the sunlight is blocked and has its own subtitle.
     await page.locator('#subtitle').getByText('햇빛을 가리기 때문입니다.', { exact: true }).waitFor();
     await page.waitForFunction(() => document.body.dataset.view === 'idle' && !document.getElementById('subtitle').textContent);

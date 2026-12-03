@@ -13,7 +13,8 @@ const RECORDED_MARKER_RATE = 2 ** (2 / 12);
 function nextOnset(marker, voicedDuration) {
   // The reference interval begins on the marker's first sound. A longer
   // rendition still gets to finish its final consonant before the reply.
-  return marker?.interval == null ? voicedDuration + 0.20 : Math.max(marker.interval, voicedDuration + 0.04);
+  if (!marker) return voicedDuration + 0.145;
+  return marker.interval == null ? voicedDuration + 0.20 : Math.max(marker.interval, voicedDuration + 0.04);
 }
 
 function mutedTiming(cues, timings, duration) {
@@ -22,7 +23,7 @@ function mutedTiming(cues, timings, duration) {
     const start = timings?.[i] ?? next;
     const letters = [...(cue.ja || cue.ko)].filter(char => /[\p{L}\p{N}]/u.test(char)).length;
     const marker = i === 0 ? openingMarker(cue.ja) : null;
-    const estimate = marker ? 0.28 : Math.max(0.7, letters / 6.4);
+    const estimate = marker ? 0.28 : Math.max(0.7, letters / 7.15);
     const speech = cue.speechDuration ?? (Number.isFinite(marker?.end) ? marker.end - marker.start : estimate);
     next = start + (i + 1 < cues.length ? nextOnset(marker, speech) : speech + CAPTION_HOLD);
     return start;
@@ -314,7 +315,7 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
       const { span, gain } = measureSpeech(buffer);
       if (opening || /[、,，]$/u.test(cue.ja)) return { buffer, span, gain };
       const question = /(?:[?？]|(?:です|ます|でした|ました|ません|しょう)か[。．.]?)[」』）]*$/u.test(cue.ja);
-      if (!question && index !== cues.length - 1) return { buffer, span, gain };
+      if (!question && index !== cues.length - 1 && !/[。．.!！][」』）]*$/u.test(cue.ja)) return { buffer, span, gain };
       return { buffer: shapePhraseEnding(ctx, buffer, span, question ? 'question' : 'statement'), span, gain };
     }));
     if (signal.aborted) throw signal.reason;

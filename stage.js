@@ -374,35 +374,67 @@ function createSectionWipe(frame, image, scene, plate) {
   };
 }
 
+// Place at most one additional edit in a long spoken clause. Use measured
+// silence when available, and leave both resulting shots time to read.
+export function narrationCut(cue, timing) {
+  const duration = timing?.duration ?? cue?.speechDuration ?? (cue?.ja?.length || 0) / 8;
+  const speech = timing?.voicedEnd ?? duration;
+  if (speech < 3.2 || duration <= 0) return null;
+  const target = Math.min(2.8, speech * .5) / duration;
+  const pauses = (timing?.pauses || []).filter(at =>
+    at * duration >= 1.15 && speech - at * duration >= 1.2 && Math.abs(at - target) * duration <= 1);
+  return pauses.reduce((closest, at) =>
+    Math.abs(at - target) < Math.abs(closest - target) ? at : closest, pauses[0] ?? target);
+}
+
+// Frame a subject around its planned centre, clamping the camera at the
+// image edges. Bigger subjects keep more of their outline in the shot.
+function subjectFrame(subject, width, height) {
+  if (!Number.isFinite(subject?.x) || !Number.isFinite(subject?.y)) return [0, 0, width, height];
+  const span = Math.max(.52, Math.min(.8, .42 + (subject.size || 40) * .005));
+  const left = Math.max(0, Math.min(1 - span, subject.x / 100 - span / 2));
+  const top = Math.max(0, Math.min(1 - span, subject.y / 100 - span / 2));
+  return [left * width, top * height, span * width, span * height];
+}
+
 function buildSceneImage(group, scene, plate) {
   const { width, height } = plate;
   const frame = append(group, 'svg', { width, height, 'data-illustration': '', overflow: 'hidden' });
   const image = append(frame, 'image', { href: plate.url, width, height, preserveAspectRatio: 'xMidYMid meet',
-    'data-scene-image': '', 'aria-label': plate.title });
+    'data-scene-image': '', 'data-image-role': plate.kind === 'insert' ? 'insert' : 'overview', 'aria-label': plate.title });
   const wipe = plate.section && createSectionWipe(frame, image, scene, plate);
   const full = [0, 0, width, height];
-  // The image brief uses the same normalized subject positions. A detail
-  // shot can move closer. Shots explaining a relationship need the full frame.
-  const frames = scene.shots.map(shot => {
-    if (shot.action !== 'detail') return full;
-    const subject = scene.subjects[shot.subject];
-    if (!Number.isFinite(subject?.x) || !Number.isFinite(subject?.y)) return full;
-    const crop = .10;
-    return [width * crop * clamp(subject.x / 100), height * crop * clamp(subject.y / 100),
-      width * (1 - crop), height * (1 - crop)];
+  const crops = scene.subjects.map(subject => subjectFrame(subject, width, height));
+  // If several clauses describe the same feature, re-establish its context
+  // between close-ups instead of repeating an identical magnified frame.
+  let previousCloseSubject;
+  const opensOnDetail = scene.shots.map(shot => {
+    const close = shot.action === 'detail' && shot.subject !== previousCloseSubject;
+    previousCloseSubject = close ? shot.subject : undefined;
+    return close;
   });
   let previousCue, previousBox;
-  return (progress, reduced, index) => {
-    const cue = Math.max(0, Math.min(frames.length - 1, index));
-    const from = frames[cue - 1] || full;
-    const to = progress === 1 ? full : frames[cue];
-    const within = clamp(progress * frames.length - cue);
+  return (progress, reduced, index, cutAt) => {
+    const cue = Math.max(0, Math.min(scene.shots.length - 1, index));
+    const shot = scene.shots[cue];
+    const within = clamp(progress * scene.shots.length - cue);
     wipe?.(cue, within, reduced);
-    const fraction = reduced ? 1 : smooth(within / .55);
-    const viewBox = to.map((value, i) => (from[i] + (value - from[i]) * fraction).toFixed(2)).join(' ');
-    if (viewBox !== previousBox) {
-      frame.setAttribute('viewBox', viewBox);
-      previousBox = viewBox;
+    let box = full;
+    // An insert already has its own close-up composition, independent of
+    // the overview's subject coordinates. Preserve the section wipe, too.
+    if (plate.kind !== 'insert' && progress < 1 && shot.action !== 'cutaway') {
+      const afterCut = !reduced && Number.isFinite(cutAt) && within >= cutAt;
+      if (shot.action === 'detail') {
+        const close = afterCut ? !opensOnDetail[cue] : opensOnDetail[cue];
+        if (close) box = crops[shot.subject] || full;
+        else if (afterCut && shot.other !== shot.subject) box = crops[shot.other] || full;
+      } else if (shot.action === 'reveal' && (afterCut || (cue > 0 && (reduced || !Number.isFinite(cutAt))))) {
+        box = crops[shot.subject] || full;
+      }
+    }
+    if (box !== previousBox) {
+      frame.setAttribute('viewBox', box.join(' '));
+      previousBox = box;
     }
     if (cue !== previousCue) {
       frame.setAttribute('data-action', scene.shots[cue].action);
@@ -417,7 +449,7 @@ export function mountStage(svg) {
   svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
   svg.setAttribute('hidden', '');
   let scene, key, group, beats, lastCue, bodyCue, tick = null, position = 0, bodyPosition = 0, compact = false;
-  let paintingIllustration = false, plate;
+  let paintingIllustration = false, plate, narrationCutAt;
   function needsCompact() {
     const { width, height } = svg.getBoundingClientRect();
     if (scene?.type === 'eclipse' || scene?.type === 'balance') {
@@ -436,7 +468,7 @@ export function mountStage(svg) {
         group.setAttribute('data-action', typeof shot === 'string' ? shot : shot?.action || 'highlight');
         lastCue = cue;
       }
-      tick(bodyPosition, reduced, cue);
+      tick(bodyPosition, reduced, cue, narrationCutAt);
       return;
     }
     const beat = beats ? sampleBeat(beats, bodyPosition, reduced, bodyCue) : null;
@@ -444,7 +476,8 @@ export function mountStage(svg) {
       for (const field of ['cue', 'action', 'from', 'to']) group.setAttribute('data-' + field, beat[field]);
       lastCue = beat.cue;
     }
-    tick(beats || scene?.type === 'diagram' ? bodyPosition : position, reduced, beat);
+    if (scene?.type === 'eclipse') tick(bodyPosition, reduced, bodyCue);
+    else tick(beats || scene?.type === 'diagram' ? bodyPosition : position, reduced, beat);
   }
   function build() {
     const type = scene?.type;
@@ -521,10 +554,11 @@ export function mountStage(svg) {
     tick = null;
   }
   return {
-    show(next, nextPosition = 0, nextBodyPosition = nextPosition, nextBodyCue, nextPlate) {
+    show(next, nextPosition = 0, nextBodyPosition = nextPosition, nextBodyCue, nextPlate, cutAt) {
       position = clamp(nextPosition);
       bodyPosition = clamp(nextBodyPosition);
       bodyCue = nextBodyCue;
+      narrationCutAt = cutAt;
       svg.removeAttribute('hidden');
       if (!tick || scene !== next || plate !== nextPlate) {
         const nextKey = sceneKey(next);

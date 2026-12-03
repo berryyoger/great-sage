@@ -85,7 +85,8 @@ export function buildEclipse(root, compact = false) {
   const sunR = 65, moonR = 28, earthR = 46;
   element(earthClip, 'circle', { cx: earthX, cy: y, r: earthR });
 
-  const side = element(root, 'g', { 'data-plate': 'orbital-alignment' });
+  const sideCamera = element(root, 'g');
+  const side = element(sideCamera, 'g', { 'data-plate': 'orbital-alignment' });
   // Use the long axis of a phone for the light path. The ray construction and
   // lunar motion share this transform; the labels are kept upright below.
   if (compact) side.setAttribute('transform', 'matrix(0 .91 -.91 0 318 -18)');
@@ -194,9 +195,31 @@ export function buildEclipse(root, compact = false) {
       + 'L' + moonX + ' ' + (my + moonR) + 'Z';
   }
 
-  function draw(position, reducedMotion) {
-    const t = reducedMotion ? 3.22 : progress(position) * 5.933;
-    const my = y - (1 - ease(.97, 3.09, t)) * 81;
+  function draw(position, reducedMotion, cue) {
+    // Each half follows one spoken clause, including the shorter backup recording.
+    const p = progress(position);
+    const observing = Number.isInteger(cue) ? cue >= 1 : p >= .5;
+    const shot = observing ? 'observation' : (reducedMotion || p < .30) ? 'alignment' : 'shadow';
+    if (root.dataset.eclipseShot !== shot) {
+      root.dataset.eclipseShot = shot;
+      sideCamera.setAttribute('display', observing ? 'none' : 'inline');
+      view.setAttribute('display', observing ? 'inline' : 'none');
+      if (shot === 'shadow') {
+        // Keep the Moon, shadow cone and near side of Earth in the same frame.
+        sideCamera.setAttribute('transform', compact
+          ? 'translate(200 310) scale(1.34) translate(-158 -430)'
+          : 'translate(360 180) scale(1.42) translate(-503 -188)');
+      } else sideCamera.removeAttribute('transform');
+    }
+    if (!observing) {
+      const my = reducedMotion ? y : y - (1 - ease(.01, .43, p)) * 81;
+      drawAlignment(my);
+      return;
+    }
+    drawObservation(reducedMotion ? .60 : (p - .5) * 2);
+  }
+
+  function drawAlignment(my) {
     const ratio = (hit - moonX) / (moonX - sunX);
     const center = my + (my - y) * ratio;
     const half = moonR + (moonR - sunR) * ratio;
@@ -208,20 +231,21 @@ export function buildEclipse(root, compact = false) {
     rayEdges.setAttribute('d', 'M' + sunX + ' ' + (y - sunR) + 'L' + moonX + ' ' + (my - moonR)
       + 'L' + hit + ' ' + (center - half) + 'M' + sunX + ' ' + (y + sunR) + 'L' + moonX + ' ' + (my + moonR)
       + 'L' + hit + ' ' + (center + half));
-    side.setAttribute('opacity', 1 - ease(3.32, 3.60, t));
-    view.setAttribute('opacity', ease(3.47, 3.78, t));
-    const zoom = (compact ? 1.26 : 1.13) + .11 * ease(3.47, 5.35, t);
+  }
+
+  function drawObservation(within) {
+    const zoom = (compact ? 1.26 : 1.13) + .11 * ease(0, .86, within);
     optics.setAttribute('transform', 'translate(' + (compact ? '200 313' : '360 178') +
       ') scale(' + zoom + ') translate(-360 -182)');
     // Slow the final few arc units so the disintegration of the thin crescent
     // is readable at the short duration of the narrated example.
-    const separation = 125 * (1 - ease(3.42, 4.67, t)) + 6 * (1 - ease(4.51, 5.41, t));
+    const separation = 125 * (1 - ease(0, .60, within)) + 6 * (1 - ease(.5, .88, within));
     const mx = 360 - separation, mySky = 182 - separation * 16 / 131;
     const placement = 'translate(' + mx + ' ' + mySky + ')';
     silhouette.setAttribute('transform', placement);
     moonFace.setAttribute('transform', placement);
-    coronalLight.setAttribute('opacity', .18 + .82 * ease(4.47, 5.40, t));
-    scattered.setAttribute('opacity', .60 * ease(3.48, 4.27, t) * (1 - ease(5.09, 5.37, t)));
+    coronalLight.setAttribute('opacity', .18 + .82 * ease(.48, .88, within));
+    scattered.setAttribute('opacity', .60 * ease(0, .35, within) * (1 - ease(.72, .86, within)));
     for (const { x, y, light } of beads) {
       const dx = x - mx, dy = y - mySky;
       const clearance = Math.hypot(dx, dy) - lunarLimb(Math.atan2(dy, dx));

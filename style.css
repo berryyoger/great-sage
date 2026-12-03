@@ -126,10 +126,18 @@ body[data-view=answer] #orb {
   top: 50%;
   translate: -50% -50%;
   pointer-events: none;
+  align-items: center;
+  white-space: nowrap;
   color: var(--ivory);
   font: 500 clamp(5rem, min(38vw, 36dvh), 21rem)/1 "Yu Mincho", "Hiragino Mincho ProN", "Noto Serif JP", Batang, serif;
 }
-body[data-view=answer][data-state=speaking][data-cue=kai] #answer-glyph { display: block; }
+.kai-quote {
+  align-self: flex-start;
+  font-size: .5em;
+  color: #d1c5ae;
+}
+.kai-quote:last-child { align-self: flex-end; }
+body[data-view=answer][data-state=speaking][data-cue=kai] #answer-glyph { display: flex; }
 .emblem-rim { opacity: calc(.73 + .25 * var(--voice-level, 0)); }
 .emblem-lattice { opacity: calc(.48 + .48 * var(--voice-level, 0)); }
 .emblem-joints {
@@ -142,6 +150,18 @@ body[data-view=answer][data-state=speaking][data-cue=kai] #answer-glyph { displa
   transform-origin: 100px 100px;
 }
 @media (prefers-reduced-motion: no-preference) {
+  #answer-glyph .kai-quote {
+    --entry-x: -.31em;
+    --entry-y: -.14em;
+    --entry-clip: inset(0 0 90% 0);
+    animation: kai-quote-arrive 320ms cubic-bezier(.18,.65,.26,1) both;
+  }
+  #answer-glyph .kai-quote:last-child {
+    --entry-x: .31em;
+    --entry-y: .14em;
+    --entry-clip: inset(90% 0 0 0);
+    animation-delay: 45ms;
+  }
   body[data-state=speaking]:not([data-cue=kai]) .emblem-piece {
     transform-origin: 100px 100px;
     animation: emblem-assemble 440ms cubic-bezier(.17,.67,.24,1) var(--arrival, 0ms) backwards;
@@ -153,6 +173,10 @@ body[data-view=answer][data-state=speaking][data-cue=kai] #answer-glyph { displa
     transform-origin: 100px 100px;
     animation: emblem-develop 320ms ease-out 145ms backwards;
   }
+}
+@keyframes kai-quote-arrive {
+  from { translate: var(--entry-x) var(--entry-y); clip-path: var(--entry-clip); opacity: .3; }
+  to { translate: 0 0; clip-path: inset(0); opacity: 1; }
 }
 @keyframes emblem-assemble {
   from { opacity: 0; transform: translate(var(--from-x),var(--from-y)) rotate(var(--from-angle)); }

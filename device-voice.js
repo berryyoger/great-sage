@@ -68,7 +68,7 @@ export function createDeviceVoice({ onCue, onMarker, onEnd, onError }) {
       utterance.voice = turn.voice;
       utterance.lang = turn.voice.lang;
       utterance.pitch = 1;
-      utterance.rate = 1.02;
+      utterance.rate = cue.marker ? 1.02 : 1.13;
       turn.utterance = utterance;
       const isCurrent = () => active === turn && turn.utterance === utterance;
       let started = false;
@@ -76,7 +76,7 @@ export function createDeviceVoice({ onCue, onMarker, onEnd, onError }) {
       let anchorTime;
       let anchorFraction = 0;
       let fraction = 0;
-      const estimatedMs = Math.max(280, 150 * text.length);
+      const estimatedMs = Math.max(280, 153 * text.length / utterance.rate);
       const emit = progress => {
         const done = offset + text.length * progress;
         onCue(index, (cue.before + done) / turn.length, done / cue.length);
@@ -124,7 +124,7 @@ export function createDeviceVoice({ onCue, onMarker, onEnd, onError }) {
         if (partIndex + 1 < cue.parts.length) {
           turn.timer = setTimeout(() => speak(turn, index, partIndex + 1, offset + text.length), 0);
         } else if (index + 1 < turn.cues.length) {
-          let gap = cue.marker ? 200 : 180;
+          let gap = cue.marker ? 200 : 145;
           if (cue.marker?.interval) gap = Math.max(40, startedAt + cue.marker.interval * 1000 - performance.now());
           turn.timer = setTimeout(() => speak(turn, index + 1, 0, 0), gap);
         } else {
