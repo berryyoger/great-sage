@@ -14,6 +14,7 @@ const stage = mountStage(el('stage'));
 const sessionKey = 'sage:turns:1';
 const micKey = 'sage:mic';
 const sage = el('sage');
+const kaiMarker = openingMarker('解');
 const captions = mountCaptions(el('subtitle'));
 const form = el('form');
 const input = el('input');
@@ -224,11 +225,12 @@ function paintCue(index, progress, withinCue, caption, timing) {
     }
     const cue = turn.report.cues[index];
     const intro = index === 0 && openingMarker(cue?.ja);
-    document.body.dataset.cue = intro ? 'intro' : 'body';
+    document.body.dataset.cue = intro === kaiMarker ? 'kai' : intro ? 'intro' : 'body';
     const dialogue = index > 0 && (turn.report.kind === 'clarify' || turn.report.cues[0].ja === '了。');
     captions.set(caption ?? cue?.ko ?? '', timing?.pauses, dialogue);
   }
   captions.paint(withinCue);
+  if (document.body.dataset.cue === 'kai') return;
   // General-answer motion follows the spoken body cues after the opening marker.
   const bodyCues = Math.max(1, turn.report.cues.length - 1);
   const bodyProgress = index === 0 ? 0 : Math.max(0, (index - 1 + withinCue) / bodyCues);

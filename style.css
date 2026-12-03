@@ -112,12 +112,24 @@ body[data-view=answer] .presence {
   visibility: hidden;
 }
 body[data-view=answer] .presence::before { display: none; }
-body[data-view=answer][data-state=speaking] .presence { visibility: visible; }
+body[data-view=answer][data-state=speaking]:not([data-cue=kai]) .presence { visibility: visible; }
 body[data-view=answer] #orb {
   display: block;
   overflow: visible;
   color: #f5f1e8;
 }
+#answer-glyph {
+  display: none;
+  position: fixed;
+  z-index: 1;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  pointer-events: none;
+  color: var(--ivory);
+  font: 500 clamp(5rem, min(38vw, 36dvh), 21rem)/1 "Yu Mincho", "Hiragino Mincho ProN", "Noto Serif JP", Batang, serif;
+}
+body[data-view=answer][data-state=speaking][data-cue=kai] #answer-glyph { display: block; }
 .emblem-rim { opacity: calc(.73 + .25 * var(--voice-level, 0)); }
 .emblem-lattice { opacity: calc(.48 + .48 * var(--voice-level, 0)); }
 .emblem-joints {
@@ -130,14 +142,14 @@ body[data-view=answer] #orb {
   transform-origin: 100px 100px;
 }
 @media (prefers-reduced-motion: no-preference) {
-  body[data-state=speaking] .emblem-piece {
+  body[data-state=speaking]:not([data-cue=kai]) .emblem-piece {
     transform-origin: 100px 100px;
     animation: emblem-assemble 440ms cubic-bezier(.17,.67,.24,1) var(--arrival, 0ms) backwards;
   }
   .emblem-piece:nth-child(1) { --from-x: -9px; --from-y: -12px; --from-angle: -9deg; }
   .emblem-piece:nth-child(2) { --from-x: 13px; --from-y: -2px; --from-angle: 6deg; --arrival: 55ms; }
   .emblem-piece:nth-child(3) { --from-x: -6px; --from-y: 13px; --from-angle: -5deg; --arrival: 105ms; }
-  body[data-state=speaking] :is(.emblem-lattice,.emblem-joints,.emblem-orbit > use) {
+  body[data-state=speaking]:not([data-cue=kai]) :is(.emblem-lattice,.emblem-joints,.emblem-orbit > use) {
     transform-origin: 100px 100px;
     animation: emblem-develop 320ms ease-out 145ms backwards;
   }
@@ -151,6 +163,7 @@ body[data-view=answer] #orb {
   to { transform: none; }
 }
 body:not([data-view=answer]) #stage { display: none; }
+body[data-cue=kai] #stage { visibility: hidden; }
 body[data-cue=intro] #stage[data-storyboard] { visibility: hidden; }
 #stage { display: block; grid-row: 1; width: 100%; height: 100%; min-height: 0; overflow: hidden; pointer-events: none; }
 @media (min-aspect-ratio: 5/4) {

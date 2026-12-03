@@ -78,6 +78,8 @@ async function checkViewport(browser, width, height) {
       return art instanceof HTMLImageElement ? art.complete && art.naturalWidth > 0 : art?.firstElementChild;
     });
     assert.equal(await page.locator('#form').isVisible(), false, 'Input should start closed');
+    const answerGlyph = page.locator('#answer-glyph');
+    assert.equal(await answerGlyph.isVisible(), false, '解 should be hidden before asking a question');
     await page.evaluate(() => {
       const stage = document.getElementById('stage');
       new MutationObserver(() => {
@@ -105,34 +107,51 @@ async function checkViewport(browser, width, height) {
           r.top >= Math.max(0, boundary.top) - 1 &&
           r.bottom <= Math.min(innerHeight, boundary.bottom) + 1
         );
-        return { text: el.textContent, fits, bottomMargin: Math.round(innerHeight-boundary.bottom) };
+        const glyph = document.getElementById('answer-glyph');
+        const glyphBox = glyph.getBoundingClientRect();
+        const glyphVisible = glyphBox.width > 0 && glyphBox.height > 0 &&
+          glyph.checkVisibility({ visibilityProperty: true });
+        const glyphFits = glyphBox.left >= 0 && glyphBox.top >= 0 &&
+          glyphBox.right <= innerWidth && glyphBox.bottom <= innerHeight &&
+          lines.every(r => glyphBox.bottom <= r.top || glyphBox.top >= r.bottom ||
+            glyphBox.right <= r.left || glyphBox.left >= r.right);
+        const glyphCenterOffset = glyphVisible ? {
+          x: glyphBox.left + glyphBox.width / 2 - innerWidth / 2,
+          y: glyphBox.top + glyphBox.height / 2 - innerHeight / 2,
+        } : null;
+        const mark = document.getElementById('orb');
+        const rect = mark.getBoundingClientRect();
+        const stage = document.getElementById('stage');
+        const visibility = { visibilityProperty: true, opacityProperty: true };
+        const marker = {
+          x: (rect.left + rect.width / 2) / innerWidth,
+          y: (rect.top + rect.height / 2) / innerHeight,
+          width: rect.width / innerWidth,
+          visible: mark.checkVisibility(visibility),
+        };
+        return { text: el.textContent, fits, bottomMargin: Math.round(innerHeight-boundary.bottom),
+          glyph: glyphVisible ? glyph.textContent.trim() : null, glyphFits, glyphCenterOffset, marker,
+          sceneVisible: !!stage.firstElementChild && stage.checkVisibility(visibility) };
       });
       assert.ok(cue.fits, 'Clipped caption: ' + caption);
       assert.equal(cue.text, caption);
+      assert.equal(cue.glyph, caption === captions[0] ? '解' : null, 'Unexpected glyph during ' + caption);
       if (caption === captions[0]) {
-        const placement = await page.evaluate(() => {
-          const mark = document.getElementById('orb');
-          const rect = mark.getBoundingClientRect();
-          const stage = document.getElementById('stage');
-          return {
-            x: (rect.left + rect.width / 2) / innerWidth,
-            y: (rect.top + rect.height / 2) / innerHeight,
-            width: rect.width / innerWidth,
-            markerVisible: mark.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
-            sceneVisible: !!stage.firstElementChild && stage.getClientRects().length > 0 &&
-              getComputedStyle(stage).visibility === 'visible',
-          };
-        });
-        assert.ok(placement.sceneVisible, 'Opening marker obscured the eclipse illustration');
-        assert.ok(placement.markerVisible && Math.abs(placement.x - .124) < .035 &&
-          Math.abs(placement.y - .208) < .045 && placement.width > .12 && placement.width < .21,
-          'Opening marker changed position, visibility or scale');
-        cue.marker = placement;
+        assert.ok(cue.glyphFits, '解 should fit in the viewport without covering the caption');
+        assert.ok(Math.abs(cue.glyphCenterOffset.x) <= 2 && Math.abs(cue.glyphCenterOffset.y) <= 2,
+          '解 should be centered in the viewport: ' + JSON.stringify(cue.glyphCenterOffset));
+        assert.ok(!cue.marker.visible && !cue.sceneVisible, 'Only 解 and its caption should open the answer');
+      } else {
+        assert.ok(cue.sceneVisible, 'The eclipse illustration should return for the explanation');
+        const mark = cue.marker;
+        assert.ok(mark.visible && Math.abs(mark.x - .124) < .035 && Math.abs(mark.y - .208) < .045 &&
+          mark.width > .12 && mark.width < .21, 'Unexpected emblem position, visibility or scale during the explanation');
       }
       cues.push(cue);
     }
     await page.waitForFunction(() => document.body.dataset.view === 'idle' &&
       !document.getElementById('subtitle').textContent, undefined, { timeout: 15000 });
+    assert.equal(await answerGlyph.isVisible(), false, '解 should be hidden after playback');
     const { peaks, sources, sceneChanges, gapFrames, voicePeak, openingSamples } = await page.evaluate(() => window.playbackQA);
     for (const caption of captions) assert.ok(peaks[caption] > 0.004, 'No speech output for ' + caption);
     assert.deepEqual(audioFiles.sort(), [
