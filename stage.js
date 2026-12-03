@@ -5,11 +5,9 @@ import { buildIllustration } from './illustration.js';
 import { buildMaterialImage, buildDrawnMaterial } from './material-film.js';
 import { buildPastryCutaway } from './pastry-cutaway.js';
 import { buildSoundCutaway } from './sound-cutaway.js';
-import { buildModel3D } from './model3d.js';
 
 const illustratedScenes = {
   illustration: { height: 480, build: buildIllustration },
-  model3d: { height: 480, build: buildModel3D },
   quantity: { height: 460, build: buildQuantity },
   contrast: { height: 460, build: buildContrast },
   'pastry-cutaway': { height: 460, build: (group, scene, compact) => buildPastryCutaway(group, compact, scene.shots) },
@@ -40,7 +38,6 @@ function sceneKey(scene) {
   const fields = [scene?.type, labelsFor(scene), scene?.cueCount, scene?.beats];
   if (scene?.type === 'diagram') fields.push(scene.nodes, scene.edges);
   if (Object.hasOwn(illustratedScenes, scene?.type)) fields.push(scene.subjects, scene.shots);
-  if (scene?.type === 'model3d') fields.push(scene.objects);
   if (scene?.type === 'quantity' || scene?.type === 'contrast') fields.push(scene.unit, scene.entries);
   try { return JSON.stringify(fields); }
   catch { return null; }
@@ -538,7 +535,7 @@ export function mountStage(svg) {
       group.replaceChildren();
     }
     if (illustration && !labels.length) {
-      const terms = scene.objects || scene.subjects || scene.entries;
+      const terms = scene.subjects || scene.entries;
       if (Array.isArray(terms)) labels = labelsFor({ labels: terms.map(term => term?.name || term?.label) });
     }
     if (type === 'diagram') {

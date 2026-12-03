@@ -4,7 +4,7 @@ process.chdir(fileURLToPath(new URL('.', import.meta.url)));
 
 const resources = {};
 const scripts = ['app', 'orb', 'voice', 'presets', 'stage', 'scenes', 'celestial', 'diagram', 'semantic-symbol',
-  'illustration', 'illustration-materials', 'material-scene', 'material-film', 'storyboard', 'pastry-cutaway', 'sound-cutaway', 'model3d', 'model3d-shapes',
+  'illustration', 'illustration-materials', 'material-scene', 'material-film', 'storyboard', 'pastry-cutaway', 'sound-cutaway', 'flat-scene', 'reference-photos',
   'playback', 'phrase-ending', 'sound-design', 'speech-dynamics', 'speech-markers', 'captions', 'record-question', 'device-voice'];
 for (const [file, type] of [
   ['index.html', 'text/html; charset=utf-8'], ['style.css', 'text/css; charset=utf-8'],
@@ -12,7 +12,8 @@ for (const [file, type] of [
 ]) {
   resources[file === 'index.html' ? '/' : '/' + file] = {type, text:await readFile(file,'utf8')};
 }
-const media = {mp3:'audio/mpeg', wav:'audio/wav', svg:'image/svg+xml', zip:'application/zip', png:'image/png'};
+const media = {mp3:'audio/mpeg', wav:'audio/wav', svg:'image/svg+xml', zip:'application/zip', png:'image/png',
+  jpg:'image/jpeg', jpeg:'image/jpeg', webp:'image/webp'};
 async function includeAsset(directory, file) {
   const type = media[file.split('.').pop()];
   if (!type) throw new Error('Unsupported asset: ' + file);
@@ -21,7 +22,12 @@ async function includeAsset(directory, file) {
     ? { type, text:bytes.toString('utf8') }
     : { type, data:bytes.toString('base64'), size:bytes.byteLength };
 }
-for (const file of await readdir('assets')) await includeAsset('assets', file);
+for (const entry of await readdir('assets', { withFileTypes: true })) {
+  if (entry.isFile()) await includeAsset('assets', entry.name);
+}
+for (const file of await readdir('assets/references')) {
+  if (/\.(?:webp|jpe?g|png|svg)$/i.test(file)) await includeAsset('assets', 'references/' + file);
+}
 for (const file of ['sun.png', 'moon.png', 'earth.png']) await includeAsset('studio/authoring/film/assets', file);
 
 function serveResource(request, path) {
@@ -61,6 +67,7 @@ const handler = `export default {fetch(request, env) {
 }};`;
 await mkdir('dist/server', {recursive:true});
 await copyFile('speech-markers.js', 'dist/server/speech-markers.js');
+await copyFile('flat-scene.js', 'dist/server/flat-scene.js');
 await mkdir('dist/.openai', {recursive:true});
 await writeFile('dist/server/index.js', [api, 'const resources = ' + JSON.stringify(resources) + ';', serveResource.toString(), handler].join('\n'));
 await copyFile('.openai/hosting.json','dist/.openai/hosting.json');

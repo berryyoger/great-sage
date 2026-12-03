@@ -77,7 +77,7 @@ async function checkScenePlate(browser, address) {
     await page.goto(address);
     await page.evaluate(observeMaterials);
     const replay = page.locator('#replay-scene');
-    const glyph = page.locator('#answer-glyph');
+    const glyph = page.locator('body[data-state=speaking][data-cue=kai] #answer-glyph');
     const image = page.locator('#stage image[data-scene-image]');
     async function clear() { await page.evaluate(() => { window.materialSamples.length = 0; }); }
     async function collect() {

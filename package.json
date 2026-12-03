@@ -7,7 +7,7 @@
     "build": "node build.mjs",
     "qa": "node studio/authoring/qa-playback.cjs",
     "qa:input": "node studio/authoring/qa-input.cjs",
-    "qa:motion": "node studio/authoring/qa-motion.cjs"
+    "qa:motion": "node --test studio/authoring/qa-flat-api.mjs studio/authoring/qa-reference-photos.mjs studio/authoring/qa-scene-image-api.mjs && node studio/authoring/qa-motion.cjs && node studio/authoring/qa-reference-motion.cjs"
   },
   "engines": {
     "node": ">=22"

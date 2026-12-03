@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" id="still" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-labelledby="title desc">
+  <title id="title">선풍기 모터의 고정자, 회전자와 회전축</title>
+  <desc id="desc">축 끝에서 바라본 단순화한 모터 단면입니다. 바깥 권선과 고정자는 제자리에 있습니다. 청록색 띠는 회전하는 자기장의 위치를 나타냅니다. 가운데 회전자와 그 안의 축은 같은 중심을 기준으로 함께 회전합니다.</desc>
+  <defs>
+    <radialGradient id="bg" cx=".44" cy=".5" r=".73">
+      <stop stop-color="#234044"/><stop offset=".64" stop-color="#122a30"/><stop offset="1" stop-color="#0a191f"/>
+    </radialGradient>
+    <linearGradient id="iron" x1=".1" y1="0" x2=".75" y2="1">
+      <stop stop-color="#dddcc6"/><stop offset=".3" stop-color="#93a8a4"/><stop offset=".65" stop-color="#576e73"/><stop offset=".86" stop-color="#354b53"/><stop offset="1" stop-color="#9daaa3"/>
+    </linearGradient>
+    <radialGradient id="rotorMetal"><stop stop-color="#9aacaa"/><stop offset=".63" stop-color="#778d92"/><stop offset=".92" stop-color="#596e76"/><stop offset="1" stop-color="#354953"/></radialGradient>
+    <linearGradient id="wire" x1="0" y1="0" x2="1" y2=".33">
+      <stop stop-color="#845235"/><stop offset=".27" stop-color="#e4b47e"/><stop offset=".50" stop-color="#eace9a"/><stop offset=".71" stop-color="#be8558"/><stop offset="1" stop-color="#814f37"/>
+    </linearGradient>
+    <pattern id="laminations" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
+      <path d="M0 0V7" stroke="#1d373e" stroke-width="1"/>
+    </pattern>
+    <g id="pole">
+      <path d="M-40-239h80l-9 61 16 13q-46 16-94 0l17-13z" fill="url(#iron)" stroke="#bed0c2" stroke-width="2"/>
+      <g stroke="#78523b" stroke-width="2" fill="url(#wire)">
+        <rect x="-47" y="-235" width="94" height="13" rx="5"/>
+        <rect x="-47" y="-224" width="94" height="13" rx="5"/>
+        <rect x="-46" y="-213" width="92" height="13" rx="5"/>
+        <rect x="-44" y="-202" width="88" height="13" rx="5"/>
+        <rect x="-43" y="-191" width="86" height="12" rx="5"/>
+      </g>
+    </g>
+    <g id="slot"><path d="M-8-148q8-8 17 1l-7 20q-7 5-13-2z" fill="#dbc08a" stroke="#475e65" stroke-width="2"/></g>
+    <g id="slots">
+      <use xlink:href="#slot"/><use xlink:href="#slot" transform="rotate(15)"/>
+      <use xlink:href="#slot" transform="rotate(30)"/><use xlink:href="#slot" transform="rotate(45)"/>
+      <use xlink:href="#slot" transform="rotate(60)"/><use xlink:href="#slot" transform="rotate(75)"/>
+    </g>
+    <style>
+      .moving { transform-origin:0 0; animation:spin 10s linear infinite }
+      @keyframes spin { to { transform:rotate(360deg) } }
+      .field { transform-origin:0 0; animation:spin 8.5s linear infinite }
+      :root:target .moving,:root:target .field { animation:none }
+      @media (prefers-reduced-motion:reduce) { .moving,.field { animation:none } }
+    </style>
+  </defs>
+  <rect width="1440" height="900" fill="url(#bg)"/>
+  <g transform="translate(624 450)">
+    <!-- The winding, poles and housing remain stationary. -->
+    <g id="stator">
+      <circle r="295" fill="#233c43" stroke="#6e8888" stroke-width="3"/>
+      <circle r="281" fill="none" stroke="#30494e" stroke-width="12"/>
+      <circle r="259" fill="#192e35" stroke="url(#iron)" stroke-width="30"/>
+      <circle r="262" fill="none" stroke="#a7b6aa" stroke-width="1.5"/>
+      <circle r="251" fill="none" stroke="#465d64" stroke-width="2"/>
+      <use xlink:href="#pole"/><use xlink:href="#pole" transform="rotate(45)"/>
+      <use xlink:href="#pole" transform="rotate(90)"/><use xlink:href="#pole" transform="rotate(135)"/>
+      <use xlink:href="#pole" transform="rotate(180)"/><use xlink:href="#pole" transform="rotate(225)"/>
+      <use xlink:href="#pole" transform="rotate(270)"/><use xlink:href="#pole" transform="rotate(315)"/>
+    </g>
+    <!-- The rotor bars and the shaft key rotate as one rigid group. -->
+    <g id="rotor" class="moving">
+      <circle r="155" fill="url(#rotorMetal)" stroke="#c2cbb8" stroke-width="3"/>
+      <circle r="150" fill="url(#laminations)"/>
+      <use xlink:href="#slots"/><use xlink:href="#slots" transform="rotate(90)"/>
+      <use xlink:href="#slots" transform="rotate(180)"/><use xlink:href="#slots" transform="rotate(270)"/>
+      <circle r="119" fill="none" stroke="#8f9f9c" stroke-width="2"/>
+      <circle r="59" fill="#415962" stroke="#a8b6ab" stroke-width="2.5"/>
+      <circle r="43" fill="#a6b7af" stroke="#d9deca" stroke-width="2"/>
+      <path d="M-6-42v11H8v-11" fill="#42565c"/>
+    </g>
+    <g fill="none" stroke="#6ed8c7">
+      <circle r="160" opacity=".3" stroke-width="2"/>
+      <g class="field"><circle r="160" stroke-width="4" stroke-linecap="round" pathLength="100" stroke-dasharray="13 37"/></g>
+    </g>
+    <circle r="3.5" fill="#d7e5d4"/>
+  </g>
+  <!-- Leaders remain anchored to the section, not to individual rotating slots. -->
+  <g fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M807 301l145-87h119" stroke="#d0ac7e"/><circle cx="807" cy="301" r="5" fill="#e9c99b" stroke="#223b40"/>
+    <path d="M741 405l213-42h117" stroke="#a4c3bd"/><circle cx="741" cy="405" r="5" fill="#bfdbd0" stroke="#29414a"/>
+    <path d="m649 471 296 113h126" stroke="#b9d4c9"/><circle cx="649" cy="471" r="5" fill="#dce4cf" stroke="#455b60"/>
+    <path d="m477 514-145 131H211" stroke="#78bdaf"/><circle cx="477" cy="514" r="5" fill="#74dec8" stroke="#29414a"/>
+  </g>
+  <g font-family="'Malgun Gothic', sans-serif" font-size="35" letter-spacing="2" fill="#d8e5d8">
+    <text x="1094" y="226">고정자</text>
+    <text x="1094" y="375">회전자</text>
+    <text x="1094" y="596">회전축</text>
+    <text x="95" y="692" fill="#98dbca">회전 자기장</text>
+  </g>
+</svg>

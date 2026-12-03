@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" id="still" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-labelledby="title desc">
+  <title id="title">옆에서 본 선풍기의 공기 흐름</title>
+  <desc id="desc">왼쪽의 공기가 보호망을 지나 기울어진 날개 사이로 들어갑니다. 오른쪽 화살표는 회전축을 따라 앞으로 나가는 바람의 방향입니다. 유선 위의 점만 움직입니다.</desc>
+  <defs>
+    <radialGradient id="back" cx=".44" cy=".5" r=".75">
+      <stop stop-color="#183336"/><stop offset=".64" stop-color="#10252b"/><stop offset="1" stop-color="#0a191f"/>
+    </radialGradient>
+    <linearGradient id="air" x1="0" x2="1">
+      <stop stop-color="#547981"/><stop offset=".33" stop-color="#8dbab7"/><stop offset=".54" stop-color="#a4dace"/><stop offset="1" stop-color="#c5f4d8"/>
+    </linearGradient>
+    <linearGradient id="metal" x1="0" y1="0" x2=".25" y2="1">
+      <stop stop-color="#e6e2c8"/><stop offset=".20" stop-color="#b4c6be"/><stop offset=".5" stop-color="#6b8989"/><stop offset=".87" stop-color="#334d53"/><stop offset="1" stop-color="#748b88"/>
+    </linearGradient>
+    <linearGradient id="brass" x1=".1" y1="0" x2=".8" y2="1">
+      <stop stop-color="#f6e4b6"/><stop offset=".38" stop-color="#dcb979"/><stop offset=".75" stop-color="#997044"/><stop offset="1" stop-color="#e9ce90"/>
+    </linearGradient>
+    <path id="s1" d="M72 186C306 185 408 251 565 258S1041 236 1343 219"/>
+    <path id="s2" d="M74 266C309 265 424 310 564 314S1052 305 1357 289"/>
+    <path id="s3" d="M69 350C280 345 431 361 549 368S991 378 1381 366"/>
+    <path id="s4" d="M68 538C271 539 409 518 559 512S1037 510 1380 523"/>
+    <path id="s5" d="M78 631C315 627 396 574 557 568S1000 580 1360 601"/>
+    <path id="s6" d="M93 710C326 705 435 629 561 619S1012 651 1326 686"/>
+    <marker id="arrow" viewBox="0 0 12 10" refX="9" refY="5" markerWidth="12" markerHeight="10" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="m0 0 11 5-11 5 3-5z" fill="#bcebd3"/>
+    </marker>
+    <style>
+      .stream { fill:none; stroke:url(#air); stroke-width:1.65; opacity:.65; marker-end:url(#arrow) }
+      .packet { fill:none; stroke:url(#air); stroke-width:4.5; stroke-linecap:round; stroke-dasharray:12 180; animation:travel 2s linear infinite }
+      .offset { animation-delay:-.82s } .offset2 { animation-delay:-1.47s }
+      @keyframes travel { from { stroke-dashoffset:0 } to { stroke-dashoffset:-192 } }
+      :root:target .packet { animation:none }
+      @media (prefers-reduced-motion:reduce) { .packet { animation:none } }
+    </style>
+  </defs>
+  <rect width="1440" height="900" fill="url(#back)"/>
+  <!-- Streamlines narrow toward the rotor and leave axially. The middle is
+       occupied by the motor and hub, so there is no tracer through its shaft. -->
+  <g id="streamlines">
+    <g class="stream">
+      <use xlink:href="#s1"/><use xlink:href="#s2"/><use xlink:href="#s3"/>
+      <use xlink:href="#s4"/><use xlink:href="#s5"/><use xlink:href="#s6"/>
+    </g>
+    <use class="packet" xlink:href="#s1"/><use class="packet offset2" xlink:href="#s2"/>
+    <use class="packet offset" xlink:href="#s3"/><use class="packet" xlink:href="#s4"/>
+    <use class="packet offset" xlink:href="#s5"/><use class="packet offset2" xlink:href="#s6"/>
+  </g>
+  <!-- Rigid metal parts occupy one position throughout the demonstration. -->
+  <g id="fan" stroke-linejoin="round" stroke-linecap="round">
+    <ellipse cx="520" cy="771" rx="159" ry="14" fill="#091c21" opacity=".7"/>
+    <path d="M499 492q13-13 32 2l-15 176 11 50-42 1 14-57z" fill="url(#metal)" stroke="#9bb4aa" stroke-width="2"/>
+    <path d="M484 710q30-6 57 5l37 21 40 7q12 3 11 13l-225 1q-4-11 15-16l42-10z" fill="url(#metal)" stroke="#91a29b" stroke-width="2"/>
+    <path d="M405 758h221" stroke="#526568" stroke-width="6"/>
+    <circle cx="516" cy="504" r="20" fill="#52696b" stroke="#a1b1a9" stroke-width="2"/>
+    <circle cx="516" cy="504" r="8.5" fill="#b9c5b5" stroke="#47605e"/>
+    <!-- Rear cage, seen almost edge-on. -->
+    <path d="M630 223C577 229 544 326 540 441s32 215 90 224" fill="none" stroke="#708889" stroke-width="3"/>
+    <g fill="none" stroke="#688585" stroke-width="1.8">
+      <path d="M629 223Q555 305 551 388M629 224Q576 286 561 365M629 664Q557 595 549 504M630 664Q578 604 560 531"/>
+      <path d="M550 359q35-12 80-9M542 398q43-11 88-7M542 490q43 10 88 6M552 534q32 10 78 7"/>
+    </g>
+    <!-- Motor body and axle. -->
+    <path d="M467 396q-33 5-38 38v22q3 29 34 34l83 4q22 0 32-21v-57q-8-17-29-19z" fill="url(#metal)" stroke="#bdcabd" stroke-width="2.5"/>
+    <path d="M452 413q-15 11-16 26v17q1 14 12 23" fill="none" stroke="#617879" stroke-width="3"/>
+    <g stroke="#415c60" stroke-width="5">
+      <path d="m466 416 31 1m-35 9 37 1m-38 10 39 1m-39 11 39 1m-38 10 37 1m-32 10 28 1"/>
+    </g>
+    <path d="M557 418h25v53h-25z" fill="#324d52" stroke="#8d9e98" stroke-width="2"/>
+    <path d="M572 433h66v21h-66z" fill="url(#metal)" stroke="#c2c9bb" stroke-width="1.6"/>
+    <!-- Two pitched profiles on the same impeller, attached at the hub. -->
+    <g fill="url(#brass)" stroke="#e5ce9f" stroke-width="2.2">
+      <path d="M613 436c5-43 4-84-7-119-7-22-20-47-18-60 0-9 9-12 17-7 24 18 44 54 49 86 6 39-3 67-19 102z"/>
+      <path d="M631 450c-5 40-3 81 8 117 7 22 19 46 17 59-1 10-8 12-17 6-23-19-44-55-49-87-6-37 2-66 18-98z"/>
+    </g>
+    <g stroke="#826642" fill="none" stroke-width="2">
+      <path d="M598 259q47 67 27 158M647 622q-46-67-27-156"/>
+    </g>
+    <path d="M608 422q9-9 26-5l18 7q9 6 9 18t-9 19l-18 6q-19 5-26-5z" fill="url(#brass)" stroke="#ebd3a1" stroke-width="2"/>
+    <!-- Front mesh follows the shallow domed guard rather than the air path. -->
+    <g fill="none" stroke="#9aada6" opacity=".62">
+      <path stroke-width="3" d="M631 223c43 10 75 107 77 213 2 125-35 220-77 228"/>
+      <path stroke-width="2" d="M633 223c18 15 37 104 39 210s-16 204-39 231m0-441c30 16 61 115 61 215s-27 204-61 226"/>
+      <path stroke-width="1.7" d="M633 269q17-1 35 2m-33 54q26-1 51 2m-49 59q31 0 63 2m-63 99q32-1 64-2m-66 64q27-1 52-3m-54 57 35-3"/>
+    </g>
+    <ellipse cx="631" cy="444" rx="13" ry="221" fill="none" stroke="#c3cdc1" stroke-width="3"/>
+  </g>
+  <g fill="#c3d7cd" font-family="'Malgun Gothic', sans-serif" font-size="31" letter-spacing="2">
+    <text x="127" y="150">공기 유입</text>
+    <text x="1114" y="159">바람의 방향</text>
+  </g>
+  <g stroke="#7c9992" stroke-width="1.6" fill="none">
+    <path d="M128 167h121l24 28M1116 176h155l26 22"/>
+  </g>
+</svg>

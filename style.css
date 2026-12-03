@@ -65,6 +65,8 @@ body[data-view=answer] #thought-field { visibility: hidden; }
 }
 .presence {
   position: absolute;
+  display: grid;
+  place-items: center;
   z-index: 1;
   left: 50%;
   top: 50%;
@@ -106,37 +108,35 @@ body[data-view=answer] #sage {
 }
 body[data-view=answer] .presence {
   position: fixed;
+  visibility: hidden;
+}
+body[data-view=answer]:not([data-cue=kai]) .presence {
   width: min(17.8vw, 34dvh);
   left: max(12.4vw, calc(env(safe-area-inset-left) + 8.9vw));
   top: max(20.8dvh, calc(env(safe-area-inset-top) + min(8.9vw, 17dvh)));
-  visibility: hidden;
 }
-body[data-view=answer] .presence::before { display: none; }
-body[data-view=answer][data-state=speaking]:not([data-cue=kai]) .presence { visibility: visible; }
-body[data-view=answer] #orb {
+body[data-view=answer]:not([data-cue=kai]) .presence::before { display: none; }
+body[data-view=answer][data-state=speaking] .presence { visibility: visible; }
+body[data-view=answer]:not([data-cue=kai]) #orb {
   display: block;
   overflow: visible;
   color: #f5f1e8;
 }
 #answer-glyph {
   display: none;
-  position: fixed;
-  z-index: 1;
-  left: 50%;
-  top: 50%;
-  translate: -50% -50%;
-  pointer-events: none;
+  position: relative;
   align-items: center;
   white-space: nowrap;
-  color: var(--ivory);
-  font: 500 clamp(5rem, min(38vw, 36dvh), 21rem)/1 "Yu Mincho", "Hiragino Mincho ProN", "Noto Serif JP", Batang, serif;
+  color: #252a2c;
+  font: 500 calc(var(--orb-size) * .34)/1 "Yu Mincho", "Hiragino Mincho ProN", "Noto Serif JP", Batang, serif;
 }
 .kai-quote {
   align-self: flex-start;
   font-size: .5em;
-  color: #d1c5ae;
+  color: #705b3d;
 }
 .kai-quote:last-child { align-self: flex-end; }
+body[data-view=idle]:is([data-state=off], [data-state=waiting]) #answer-glyph,
 body[data-view=answer][data-state=speaking][data-cue=kai] #answer-glyph { display: flex; }
 .emblem-rim { opacity: calc(.73 + .25 * var(--voice-level, 0)); }
 .emblem-lattice { opacity: calc(.48 + .48 * var(--voice-level, 0)); }
@@ -150,13 +150,13 @@ body[data-view=answer][data-state=speaking][data-cue=kai] #answer-glyph { displa
   transform-origin: 100px 100px;
 }
 @media (prefers-reduced-motion: no-preference) {
-  #answer-glyph .kai-quote {
+  body[data-view=answer][data-state=speaking][data-cue=kai] .kai-quote {
     --entry-x: -.31em;
     --entry-y: -.14em;
     --entry-clip: inset(0 0 90% 0);
     animation: kai-quote-arrive 320ms cubic-bezier(.18,.65,.26,1) both;
   }
-  #answer-glyph .kai-quote:last-child {
+  body[data-view=answer][data-state=speaking][data-cue=kai] .kai-quote:last-child {
     --entry-x: .31em;
     --entry-y: .14em;
     --entry-clip: inset(90% 0 0 0);
@@ -371,4 +371,32 @@ body[data-view=answer] #fullscreen-toggle {
 }
 @media (max-height: 540px) and (orientation: landscape) {
   body[data-view=answer] #subtitle { width: min(86%, 60rem); }
+}
+#material-credit {
+  position: absolute;
+  z-index: 3;
+  bottom: var(--controls-bottom);
+  left: max(var(--gutter), env(safe-area-inset-left));
+  max-width: calc(100% - var(--gutter) * 2 - 7rem);
+  display: flex;
+  align-items: baseline;
+  gap: .38em;
+  color: #c4bdad;
+  font-size: clamp(.7rem, 1.15vw, .83rem);
+  line-height: 1.5;
+}
+#material-credit a { color: inherit; text-underline-offset: .2em; }
+#material-credit [data-source] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#material-credit [data-license] { flex: none; }
+body[data-view=answer][data-illustrated-answer] main {
+  padding-bottom: max(4.5dvh, calc(var(--controls-bottom) + 1.75rem));
+}
+body[data-view=answer][data-illustrated-answer]:not([data-cue=kai]) .presence {
+  --speaking-mark: clamp(2.5rem, 5.6dvh, 4.75rem);
+  width: var(--speaking-mark);
+  left: calc(max(var(--gutter), env(safe-area-inset-left)) + var(--speaking-mark) / 2);
+  top: calc(max(var(--edge), env(safe-area-inset-top)) + var(--speaking-mark) / 2);
+}
+body[data-view=answer][data-illustrated-answer] #stage {
+  padding-top: max(2.6rem, min(8dvh, 4.5vw));
 }

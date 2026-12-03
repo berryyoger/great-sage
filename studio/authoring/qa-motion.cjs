@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { join } = require('node:path');
 const { chromium } = require('playwright');
 const { apple, pastry, sound, checkIllustrationPlans, checkIllustrationFrames } = require('./qa-illustrations.cjs');
-const { fan, checkModelPlans, checkModelFrames, checkViewFollowup } = require('./qa-3d.cjs');
+const { checkReferencePlayback } = require('./qa-reference-playback.cjs');
 const { checkComparisonFrames } = require('./qa-comparisons.cjs');
 const { checkScenePlate } = require('./qa-scene-plate.cjs');
 
@@ -79,7 +79,7 @@ function observeFrames() {
       const labelBoxes = [...scene.querySelectorAll('text')]
         .filter(el => el.checkVisibility({ visibilityProperty: true, opacityProperty: true }))
         .map(el => el.getBoundingClientRect()).filter(r => r.width > 0);
-      const artwork = scene.querySelector('[data-illustration], [data-model3d]')?.dataset.action || scene.dataset.soundShot || scene.dataset.pastryShot;
+      const artwork = scene.querySelector('[data-illustration]')?.dataset.action || scene.dataset.soundShot || scene.dataset.pastryShot;
       window.motionFrames.push({
         caption: subtitle.textContent, cue: Number(cue), action, from: Number(from), to: Number(to),
         nativeMaterial: scene.dataset.nativeMaterial,
@@ -216,12 +216,11 @@ async function checkGeneratedPlans() {
 (async () => {
   await checkGeneratedPlans();
   await checkIllustrationPlans();
-  await checkModelPlans();
   const launch = process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : { channel: 'chrome' };
   const browser = await chromium.launch({ ...launch, headless: true, args: ['--mute-audio'] });
   try {
-    for (const [width, height, reduced, examples] of [[1440, 900, false, [river, thanks, apple, sound, fan]],
-      [390, 844, true, [river, folding, fabrics, pastry, fan]]]) {
+    for (const [width, height, reduced, examples] of [[1440, 900, false, [river, thanks, apple, sound]],
+      [390, 844, true, [river, folding, fabrics, pastry]]]) {
       const page = await browser.newPage({ viewport: { width, height }, reducedMotion: reduced ? 'reduce' : 'no-preference' });
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
@@ -236,15 +235,14 @@ async function checkGeneratedPlans() {
         await page.goto(address);
         if (!reduced) await checkDeviceCueBoundary(page);
         await checkIllustrationFrames(page, reduced);
-        await checkModelFrames(page, reduced);
         await checkComparisonFrames(page);
         await page.evaluate(observeFrames);
         for (const sample of examples) await exercise(page, sample, reduced);
-        if (!reduced) await checkViewFollowup(page);
         assert.deepEqual(errors, []);
         console.log(width + '×' + height + ' ' + examples.map(item => item.scene.type).join(', ') + ' passed');
       } finally { await page.close(); }
     }
     await checkScenePlate(browser, address);
+    await checkReferencePlayback(browser, address);
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

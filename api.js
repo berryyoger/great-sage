@@ -1,3 +1,4 @@
+import { flattenLegacyScene, observationViews } from './flat-scene.js';
 import { openingMarker } from './speech-markers.js';
 
 const API_ROOT = 'https://api.openai.com/v1';
@@ -57,78 +58,16 @@ const ILLUSTRATION_FORMAT = {
         type: 'object',
         properties: {
           action: { type: 'string', enum: SHOT_ACTIONS }, subject: SUBJECT_INDEX, other: SUBJECT_INDEX,
-          visual: { type: 'string', description: '이 구절에서 보일 대상·장소·상태를 한국어 한 문장으로 구체화한 독립 장면. 앞뒤 구절 없이도 작화할 수 있도록 대상 이름을 명시한다.' },
+          caption: { type: 'string', description: '이 컷으로 직접 입증할 본문 cues의 해당 ko 문장 전체를 그대로 복사한다.' },
+          visual: { type: 'string', description: '해당 자막의 근거를 보여줄 독립적인 2D 장면을 한 문장으로 쓴다. 앞뒤 문맥 없이 찾거나 그릴 수 있게 실물 이름, 보이는 부위와 특징, 관찰 방향, 자료 형식(현장 사진·접사·평면도·단면도 등)을 명시한다.' },
         },
-        required: ['action', 'subject', 'other', 'visual'], additionalProperties: false,
+        required: ['action', 'subject', 'other', 'caption', 'visual'], additionalProperties: false,
       },
     },
   },
   required: ['type', 'subjects', 'shots'], additionalProperties: false,
 };
 
-const BASIC_SOLIDS = ['box', 'ellipsoid', 'cylinder', 'cone', 'torus', 'wedge'];
-const SOLIDS = [...BASIC_SOLIDS, 'lathe', 'sweep', 'radial'];
-const MODEL_ACTIONS = ['show', 'orbit', 'rotate', 'separate', 'approach', 'spin', 'highlight', 'section'];
-const AXES = ['x', 'y', 'z'];
-const VIEWS = ['threeQuarter', 'front', 'side', 'back', 'top'];
-const MODEL_INDEX = { type: 'integer', minimum: 0, maximum: 5 };
-function triple(minimum, maximum) {
-  return { type: 'array', minItems: 3, maxItems: 3, items: { type: 'number', minimum, maximum } };
-}
-const PART_PROPERTIES = {
-  at: triple(-3, 3), size: triple(.04, 6), rotate: triple(-180, 180),
-  color: { type: 'string', description: '실제 재질의 색 #RRGGBB' },
-};
-const WORLD_RINGS = {
-  type: 'array', minItems: 2, maxItems: 12,
-  description: '아래에서 위로 [실제 반지름, at 기준 실제 높이]. 다른 부품과 같은 조립 단위. 가장 넓은 지름은 최대 반지름의 2배다.',
-  items: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number', minimum: -3, maximum: 3 } },
-};
-const WORLD_SPINE = {
-  type: 'array', minItems: 2, maxItems: 12,
-  description: '다른 물체와 같은 월드 좌표 [x,y,z,실제 관 반지름]의 중심선. 접합점에서 시작해 물체 바깥으로 휘는 모든 점을 절대 위치로 쓴다. 반지름 .025..1.',
-  items: { type: 'array', minItems: 4, maxItems: 4, items: { type: 'number', minimum: -3, maximum: 3 } },
-};
-const MODEL_FORMAT = {
-  type: 'object',
-  properties: {
-    type: { type: 'string', enum: ['model3d'] },
-    objects: {
-      type: 'array', minItems: 1, maxItems: 6,
-      description: '물체나 함께 움직여야 할 부품들을 묶은 배열. 실제 형태와 조립 위치를 모델링한다.',
-      items: { type: 'object', properties: {
-        name: { type: 'string', description: '대사에 나오는 물체나 부품의 한국어 이름' },
-        parts: { type: 'array', minItems: 1, maxItems: 16, items: { anyOf: [
-          { type: 'object', properties: { shape: { type: 'string', enum: BASIC_SOLIDS.filter(s=>s!=='torus') }, ...PART_PROPERTIES },
-            required: ['shape','at','size','rotate','color'], additionalProperties: false },
-          { type: 'object', properties: { shape: { type: 'string', enum: ['torus'] }, at: PART_PROPERTIES.at,
-            color: PART_PROPERTIES.color, diameters:{type:'array',minItems:2,maxItems:2,items:{type:'number',minimum:.04,maximum:6}},
-            thickness:{type:'number',minimum:.04,maximum:6}, orientation:{anyOf:[
-              {type:'object',properties:{plane:{type:'string',enum:['horizontal','front','side'],
-                description:'horizontal은 XZ 수평면, front는 XY 정면, side는 YZ 옆면'}},required:['plane'],additionalProperties:false},
-              {type:'object',properties:{plane:{type:'string',enum:['inclined']},rotate:PART_PROPERTIES.rotate},required:['plane','rotate'],additionalProperties:false},
-            ]} }, required:['shape','at','color','diameters','thickness','orientation'],additionalProperties:false },
-          { type: 'object', properties: { shape: { type: 'string', enum: ['lathe'] }, at: PART_PROPERTIES.at,
-            rotate: PART_PROPERTIES.rotate, color: PART_PROPERTIES.color, rings: WORLD_RINGS },
-            required: ['shape','at','rotate','color','rings'], additionalProperties: false },
-          { type: 'object', properties: { shape: { type: 'string', enum: ['sweep'] }, color: PART_PROPERTIES.color,
-            worldSpine: WORLD_SPINE, hollow: { type: 'boolean' }, course: { type: 'string', enum: ['path','grip','outlet'],
-              description: '양끝이 붙고 손을 넣는 빈틈이 있는 굽은 손잡이 grip, 물체 밖으로 유체를 내보내는 관 outlet, 다른 임의 곡선 path.' } },
-            required: ['shape','color','worldSpine','hollow','course'], additionalProperties: false },
-          { type: 'object', properties: { shape: { type: 'string', enum: ['radial'] }, ...PART_PROPERTIES,
-            blades: { type: 'integer', minimum: 3, maximum: 16 } },
-            required: ['shape','at','size','rotate','color','blades'], additionalProperties: false },
-        ] } },
-      }, required: ['name','parts'], additionalProperties: false },
-    },
-    shots: { type: 'array', minItems: 1, maxItems: 5, items: {
-      type: 'object', properties: { action: { type: 'string', enum: MODEL_ACTIONS }, subject: MODEL_INDEX,
-        other: MODEL_INDEX, axis: { type: 'string', enum: AXES }, view: { type: 'string', enum: VIEWS } },
-      required: ['action','subject','other','axis','view'], additionalProperties: false,
-    } },
-  },
-  required: ['type','objects','shots'], additionalProperties: false,
-};
 const CONTRAST_FORMAT = {
   type: 'object', properties: {
     type: { type: 'string', enum: ['contrast'] },
@@ -180,7 +119,7 @@ const REPORT_FORMAT = {
             additionalProperties: false,
           },
         },
-        scene: { anyOf: [MODEL_FORMAT, ILLUSTRATION_FORMAT, QUANTITY_FORMAT, CONTRAST_FORMAT, FOCUS_FORMAT] },
+        scene: { anyOf: [ILLUSTRATION_FORMAT, QUANTITY_FORMAT, CONTRAST_FORMAT, FOCUS_FORMAT] },
       },
       required: ['headline', 'details', 'kind', 'cues', 'scene'],
       additionalProperties: false,
@@ -188,47 +127,19 @@ const REPORT_FORMAT = {
   },
 };
 
-function requestedDimension(question) {
-  let preference = null;
-  for (const match of question.matchAll(/3\s*-?\s*d|(?:3|삼)차원|입체|2\s*-?\s*d|(?:2|이)차원|평면/giu)) {
-    const three = /^(?:3|삼|입체)/u.test(match[0]);
-    const after = question.slice(match.index + match[0].length)
-      .replace(/^\s*(?:그래픽|애니메이션|그림|모형|모델|장면|영상|화면|도형|표현|모드)/u, '');
-    if (match[0] === '입체' && /^적/u.test(after) && !/그려|그리|보여|시각화|모형|렌더/u.test(after)) continue;
-    if (/^(?:으로|로)?(?:은|는|을|를|가|이|도)?\s*(?:(?:쓰지|만들지|사용하지|하지|보여\s*주지)\s*(?:말|않)|말고|아니라|아닌|대신|빼고|없이|제외|필요\s*없)/u.test(after)) {
-      preference = three ? 'flat' : 'model3d';
-    } else if (/^(?:으로|로|적(?:으로)?|(?:을|를|만)?\s*(?:그려|만들|보여|표현|렌더|보고 싶)|[.!?？]?$)/u.test(after)) {
-      preference = three ? 'model3d' : 'flat';
-    }
-  }
-  return preference;
-}
-
-const ROTOR_PARTS = /회전축|구동축|모터|로터|회전자|회전날개|프로펠러|임펠러|터빈|선풍기|환풍기|풍력|풍차|기어|톱니바퀴|바퀴축/u;
-const RADIAL_BLADES = /프로펠러|임펠러|회전날개|터빈\s*날개|(?:선풍기|환풍기|풍차|송풍기).{0,16}(?:날개|블레이드)|(?:날개|블레이드).{0,8}(?:회전축|구동축)/u;
-function rotatingAssembly(question) {
-  return ROTOR_PARTS.test(question) && /돌아|돌며|회전|맞물|구동|작동|스핀/u.test(question) &&
-    !/뜻|번역|비유|렌더링\s*시간|돌려서\s*보여|회전시켜\s*보여|(?:카메라|시점).{0,6}회전/u.test(question);
-}
-
-function inspectedPartCount(question) {
-  if (!/부품|부위|각\s*부분|구성|구조|배치|연결|결합|맞닿|맞물|조립|붙어|차례로/u.test(question)) return 0;
-  const subject = question.replace(/(?:위|옆|뒤|앞|정면|측면)(?:와|과|랑|하고)\s*(?:위|옆|뒤|앞|정면|측면)(?:쪽)?에서/gu,'');
-  const phrases = subject.split(/[.!?？]|어떻게|어디에|무엇|설명|보여/u);
-  let count = 0;
-  for (const phrase of phrases) {
-    const joiners = phrase.match(/[가-힣A-Za-z0-9](?:과|와|하고|랑)(?=\s+[가-힣A-Za-z])|[,·](?=\s*[가-힣A-Za-z])/gu);
-    if (joiners) count = Math.max(count,Math.min(6,joiners.length+1));
-  }
-  return count || (/각\s*(?:부분|부품|부위)|부품별|부위별|분해도/u.test(subject) ? 2 : 0);
+function requestsPhysicalPlate(question) {
+  if (observationViews(question).length) return true;
+  const depict = /그려|그림으로|도해|보여|보면|모습|표현해|렌더링해|시각화|살펴|만들어|어떻게\s*생/u.test(question);
+  const format = /3\s*-?\s*d|(?:3|삼)차원|입체|2\s*-?\s*d|(?:2|이)차원|평면|여러\s*각도|다른\s*각도|돌려|회전시켜|조립|분해/iu.test(question);
+  if (depict && format) return true;
+  if (/분해도|조립도|투상도|전개도|단면도/u.test(question)) return true;
+  if (/다면체|정육면체|직육면체|피라미드|원뿔|원기둥|각기둥|각뿔|입체\s*도형/u.test(question) &&
+      /어떻게\s*생|모양|형태|자르|펼치|바라|돌려/u.test(question)) return true;
+  const machine = /회전축|모터|로터|회전자|프로펠러|임펠러|터빈|선풍기|환풍기|풍력|풍차|기어|톱니바퀴|인공위성|태양\s*전지판|우주선/u.test(question);
+  return machine && /구조|배치|맞물|구동|회전|돌아|작동|어떻게\s*생|원리|구성/u.test(question);
 }
 
 function visualIntent(question) {
-  const dimension = requestedDimension(question);
-  if (dimension === 'model3d') {
-    if (rotatingAssembly(question)) return 'assembly3d';
-    return inspectedPartCount(question)>=2 ? 'parts3d' : dimension;
-  }
   if (/글로만|말로만|답만\s*(?:말|알려)|텍스트로만|그림\s*없이/u.test(question)) return 'focus';
   if (/예문|말투|어감|예시\s*문장/u.test(question) && /어떻게\s*다[른르]|무엇이\s*다[른르]|차이|차이를|비교/u.test(question)) return 'contrast';
   const measures = question.match(/\d[\d.,]*\s*(?:kg|mg|g|km|cm|mm|m|ml|l|%|℃|°c|킬로그램|그램|미터|리터|도|명|개|원|초|분|시간|점)(?![a-z])/giu);
@@ -237,25 +148,24 @@ function visualIntent(question) {
     /두\s*수|숫자|수치|무게|길이|금액|높이|거리|기온|더\s*(?:크|작|큰|무겁|길|많|적)/u.test(question));
   if (/막대\s*(?:그래프|차트)|(?:수치|숫자|값).{0,12}(?:그래프|차트)/u.test(question) ||
       (amount && /비교|차이|어느\s*(?:쪽|것|게)|얼마나\s*더/u.test(question))) return 'quantity';
-  if (NO_LITERAL_MOTION.test(question)) return dimension;
+  if (/번역해|번역해\s*줘|(?:영어|일본어|한국어)로\s*(?:뭐라|어떻게\s*(?:말|써))|(?:의|나라)\s*수도(?:가|는)?\s*(?:어디|뭐)|^\s*[-+\d.,\s*/×÷()]+\s*(?:=|은|는|계산)[? ?.]*$/u.test(question)) return 'focus';
+  const physical = requestsPhysicalPlate(question);
+  if (NO_LITERAL_MOTION.test(question)) return physical ? 'physical' : null;
   if (/소리|음파/u.test(question) && /공기|대기\s*중/u.test(question) && /전달|전파|퍼지|퍼져|퍼집|이동/u.test(question) &&
       !/어느|대신|보다|속도|주파수|데시벨|무선|블루투스|왜곡|잡음|물속|물\s*속|진공|고체|액체|금속|수중/u.test(question)) return 'sound-cutaway';
   if (/붕어빵/u.test(question) && !/슈크림|치즈|피자|커스터드|초코|만드|만들|레시피|조리|비율|면적|넓이|계산/u.test(question) &&
       /단면|반으로\s*(자르|자른|잘라|가르|가른|갈라|쪼개)|(?:속|안쪽|안에는?).{0,12}(어떻게\s*생|모양|모습|무엇이\s*들|뭐가\s*들)|겉.{0,18}속.{0,18}(생|보)|속.{0,18}겉.{0,18}(생|보)/u.test(question)) return 'pastry-cutaway';
-  if (/그리고|또한|반면|반대로|보다|비유|가정|(?:단면적|단면.{0,4}넓이|계산)/u.test(question)) return dimension;
+  if (/그리고|또한|반면|반대로|보다|비유|가정|(?:단면적|단면.{0,4}넓이|계산)/u.test(question)) return physical ? 'physical' : null;
   if (CUTTING.test(question) && (INTERIOR.test(question) || /무엇|뭐가|모양|모습/u.test(question))) return 'cutaway';
   const fall = VERTICAL_MOTION.fall.test(question), rise = VERTICAL_MOTION.rise.test(question);
   if (fall !== rise) return fall ? 'fall' : 'rise';
-  if (dimension) return dimension;
-  if (rotatingAssembly(question)) return 'assembly3d';
-  if (/(?:여러|다른)\s*각도|(?:분해|조립)\s*(?:해|해서|하여|하듯)\s*(?:그려|보여)|(?:돌려|회전시켜)\s*(?:서\s*)?(?:보여|보면|옆면|반대쪽|뒷면)|분해도/u.test(question)) return 'model3d';
-  if (/번역해|번역해\s*줘|(?:영어|일본어|한국어)로\s*(?:뭐라|어떻게\s*(?:말|써))|(?:의|나라)\s*수도(?:가|는)?\s*(?:어디|뭐)|^\s*[-+\d.,\s*/×÷()]+\s*(?:=|은|는|계산)[? ?.]*$/u.test(question)) return 'focus';
+  if (physical) return 'physical';
   return null;
 }
 
 // Leave open-ended and contextual questions to the answer planner. Narrow
 // the schema only when the requested representation or motion is explicit.
-function reportFormatFor(intent,question) {
+function reportFormatFor(intent) {
   if (!intent) return REPORT_FORMAT;
   let scene;
   if (Object.hasOwn(CUTAWAY_SHOTS, intent)) scene = {
@@ -270,19 +180,11 @@ function reportFormatFor(intent,question) {
     scene = structuredClone(ILLUSTRATION_FORMAT);
     scene.properties.subjects.minItems = 2;
     scene.properties.subjects.description = ILLUSTRATION_DIRECTION[intent];
-  } else if (intent === 'parts3d') {
-    scene = structuredClone(MODEL_FORMAT);
-    scene.properties.objects.minItems = Math.max(2,inspectedPartCount(question));
-    scene.properties.objects.description = '질문에서 각각 소개할 부품을 하나씩 별도의 object로 만들어 그 부품 이름을 붙인다. 고정된 부품도 조립 위치를 유지하며 개별 소개한다.';
-  } else if (intent === 'assembly3d') {
-    scene = structuredClone(MODEL_FORMAT);
-    scene.properties.objects.minItems = 2;
-    scene.properties.objects.description = '0번은 함께 도는 날개나 회전체·축, 1번은 그 주위를 고정하는 하우징이나 지지대. 실제로 따로 움직이는 구조를 나눈다.';
-  } else if (intent === 'model3d') scene = MODEL_FORMAT;
+  } else if (intent === 'physical') scene = ILLUSTRATION_FORMAT;
   else if (intent === 'focus') scene = FOCUS_FORMAT;
   else if (intent === 'quantity') scene = { anyOf: [QUANTITY_FORMAT, FOCUS_FORMAT] };
   else if (intent === 'contrast') scene = CONTRAST_FORMAT;
-  else scene = { anyOf: [ILLUSTRATION_FORMAT, QUANTITY_FORMAT, CONTRAST_FORMAT, FOCUS_FORMAT] };
+  else return REPORT_FORMAT;
   const base = REPORT_FORMAT.json_schema;
   return { ...REPORT_FORMAT, json_schema: { ...base, schema: { ...base.schema, properties: { ...base.schema.properties, scene } } } };
 }
@@ -295,18 +197,12 @@ const SAGE_INSTRUCTIONS = [
   'ja는 소리 내어 읽을 대사입니다. 다음 구절에 이어지는 절 끝은 「、」, 결론은 「。」, 확인 질문은 「？」로 씁니다. 문맥에 따라 한자의 독음이 달라지거나 약어의 읽기가 불분명할 때는 해당 낱말을 그 뜻에 맞는 일본어 가나로 풀어 씁니다.',
   '첫 발화 표식은 서버가 붙입니다. cues에 표식이나 그 독음을 쓰지 마세요. 사실을 명확한 예·아니요로 확인하는 질문일 때만 두 언어의 첫 본문에 짧게 판정한 다음 이유를 이으세요. 불확실하거나 조건에 따라 달라지면 바로 그 조건을 말하세요.',
   'headline은 한국어로 쓴 짧고 구체적인 결론입니다. details는 한국어 보충 설명이며 유용한 근거나 예시만 최대 3개입니다. 불필요하면 빈 배열입니다.',
-  '질문과 직전 대화가 무엇을 알고 싶어 하는지 먼저 판단하고, 실제 답에 도움이 되는 장면 형식을 고릅니다. 실물의 입체 형태, 부품 배치·조립·회전, 뒷면이나 위에서 본 모습, 입체기하는 model3d가 적합합니다. 평면에서의 흐름·단면·일상의 절차는 illustration, 같은 측정량의 값을 비교할 때는 quantity, 번역문·계산 결과·짧은 사실·확인·인사는 focus로 답합니다. 역사·언어·추상 개념도 실제 답에 나온 구체적인 사례를 그릴 수 있으면 illustration을 쓰고, 비유를 꾸며야만 그림이 될 때는 focus에서 핵심 표현을 보여줍니다. 후속 질문은 직전에 말한 대상을 공유합니다.',
-  'model3d는 가로 x, 위 y, 관찰자를 향한 z의 우수계입니다. 기본 도형의 at는 조립한 상태에서의 절대 중심 [-3,3], size는 x,y,z 전체 폭·높이·깊이, rotate는 각 축의 도 단위 회전입니다. 몸체, 홈, 축, 손잡이 등 대상을 알아보는 부분을 실제 비례와 재질색으로 결합하세요. 질문에서 따로 설명할 부품은 고정되어 있어도 각각 독립 object이며 같은 조립 위치에서 맞닿습니다. 그 부품의 세부 요소만 한 object의 parts에 묶습니다. 기계 작동을 설명할 때는 함께 움직이는 회전체와 고정부를 나눕니다. 기본 입체 하나의 성질을 묻는 경우에는 해당 도형 한 개면 충분합니다.',
-  '모형 전체에 같은 자를 대세요. 보통 조립 전체 폭 약 4~5, 보통 몸체 지름 2~3 정도를 기준 삼고 대상의 실제 높이/폭 비례를 먼저 잡습니다. 폭이 넓은 둥근 몸통은 높이가 지름보다 작고, 가늘고 긴 물체는 실제처럼 길게 만듭니다. 서로 다른 기능을 보여 줄 외부 부품은 가능한 한 정면에서 보이는 XY 실루엣의 다른 위치에 나누어 앞뒤로 가려지지 않게 합니다. 뚜껑, 테두리, 굽 등 그 대상을 알아보는 실제 특징도 표현합니다.',
-  '단순한 구나 거의 구형인 실물(공, 구슬, 행성)은 ellipsoid로, 실제 지름에 맞춰 size=[지름,지름,지름]에 가깝게 만듭니다. 복잡한 단면이 필요할 때만 lathe를 사용합니다. torus는 고리의 면을 orientation.plane으로 선택합니다. 적도·수평면은 horizontal, 세워서 정면에서 원이 보이는 고리는 front, 측면에서 원인 고리는 side입니다. diameters는 면 안의 두 외경, thickness는 면에 수직인 실제 두께입니다. 위/옆에서 보이는 차이는 물체를 세우지 말고 카메라 top/side로 보입니다. 기계의 회전축은 대사에서 모터 축이나 차축처럼 실제 부품과 방향으로 설명합니다. 임의의 렌더링 좌표 Y축을 실물의 위아래 방향이라고 단정하지 않습니다.',
-  '바퀴·링·베어링의 구멍은 torus, 축은 cylinder입니다. 두 형상의 기본 축은 Y이며 XY 평면의 바퀴는 X축으로 90도 돌립니다. 반지름이 높이에 따라 바뀌는 몸체는 lathe로 만들고 rings에 해당 높이에서 실제로 잰 반지름을 씁니다. 예컨대 지름 2.4, 높이 1.8 둥근 몸체는 at=[0,0,0]에 rings=[[.63,-.9],[.93,-.72],[1.16,-.4],[1.2,-.05],[1.12,.36],[.9,.64],[.61,.86],[.64,.9]]입니다. 그 몸체의 y=-.4 옆면 접점은 x=±1.16입니다. 질문마다 대상의 실제 윤곽을 새로 정하세요.',
-  'sweep의 worldSpine은 장면에서의 실제 [x,y,z,관 반지름]입니다. 별도로 크기를 곱하거나 원점으로 되돌리지 않습니다. 두 접점이 x=1인 옆면의 손잡이라면 grip 중심선이 [[1,.7,0,.11],[1.52,.77,0,.11],[1.76,.43,0,.12],[1.78,-.24,0,.12],[1.55,-.52,0,.11],[1,-.42,0,.11]]처럼 바깥으로 나왔다가 되돌아옵니다. solid grip은 hollow=false입니다. 액체 출구 outlet은 hollow=true, 접합점에서 물체 바깥의 열린 끝까지 3~6점으로 그리며 시작점과 다른 방향으로 끝날 수 있습니다. 곡선의 양 끝과 가장 바깥 점을 몸체의 실제 반지름과 대조하세요.',
-  '팬·프로펠러·임펠러처럼 날개가 축 둘레로 반복되는 실물에는 radial의 blades를 실제 구성에 맞춰 지정하세요. 기본 회전축은 Y이고 size.y는 날개의 두께이며 size.x,z는 전체 지름입니다. 서로 다른 부품 사이의 접점, 간격과 앞뒤 깊이를 확인하세요.',
-  'model3d.shots는 본문 각 구절에서 언급하는 object 인덱스를 사용합니다. 구조나 작동 원리를 설명할 때는 세 가지 이상의 서로 다른 관찰(전체 결합, 작동 부위, 운동의 결과 등)을 각 대사 및 컷에 맞춥니다. 특정 방향에서 보여 달라는 단일 시점 요청에는 요청한 시점만 보여 주세요. 카메라 궤도는 orbit, 물체의 방향 전환은 rotate, 자체 회전은 spin, 두 물체를 분리·결합한다는 설명만 separate·approach입니다. 나머지는 show 또는 highlight입니다. 단독 동작은 other=subject이고 axis는 실제 회전축입니다. view는 실제 요청된 시점(front/side/back/top), 나머지는 threeQuarter입니다. 각 컷에서 대사와 무관한 부품을 움직이지 마세요.',
-  '입체를 실제로 잘라 내부를 보는 질문에는 section을 씁니다. subject는 외피, other는 그 안에 모델링한 별도 내부 부품(없는 균질 물체라면 subject와 동일)입니다. 껍질과 내부 부품은 조립 위치를 공유합니다. 내부를 말하지 않을 때는 겉면을 보존하세요.',
+  '질문과 직전 대화를 바탕으로 장면을 고릅니다. 실제 사물의 형태·작동·조립, 공간 기하, 생물·자연의 과정, 지리·역사 현장은 illustration입니다. 구체적인 사례로 설명하는 추상 개념도 illustration을 쓸 수 있습니다. 한 측정량의 수치 비교는 quantity, 번역·계산 결과·짧은 사실과 확인은 focus입니다. 후속 질문은 이전 발화의 구체적인 대상을 이어갑니다.',
+  '설명 자료는 2D 실물 사진, 현미경이나 망원경 관측, 평면 투상도와 단면도 중 해당 사실을 직접 보여줄 수 있는 형식으로 기획하세요. 각 shot.caption에 해당 ko 문장을 복사한 다음, 그 문장의 관찰 근거 하나만 visual로 설계하세요. 외부 형상, 내부 부품, 작동 결과로 설명이 이어질 때는 각각 별도 subject와 구도를 잡으세요. 작동 결과는 효과가 관찰되는 장소에서 보여줍니다. 예를 들어 바람으로 리본이 휘어지는 구절에서는 출구 앞 리본이 주인공입니다. 각 visual에 실물 이름, 부위, 시점, 규모, 보이는 특징을 써서 단독 자료로 찾거나 그릴 수 있게 하세요. 그림 속 글자와 범례는 쓰지 마세요.',
+  '윗면·측면·후면 요청에서는 이전 대화에서 가리키는 실제 대상을 식별하고 요청한 방향에서만 관찰하세요. 보이는 면과 가려지는 면의 차이, 실루엣과 부품들의 상대 위치를 설명합니다. 여러 방향을 물으면 같은 물체를 각 구절에서 요청된 방향에 하나씩 대응시키세요. 기하에서는 정투상·단면·전개도를 구절에 맞게 고릅니다. 보이지 않는 내부 원리는 절단 위치가 분명한 2D 단면으로 설명합니다.',
   'quantity는 2~4개의 실측값·문제에서 주어진 값·정확하게 계산한 값을 공통 단위로 비교합니다. 한국어 질문 또는 대사에 항목 이름, 각 값과 단위를 그대로 써서 그래픽의 근거가 보이게 합니다. 추정 수치와 서로 다른 측정량은 한 축에 놓지 마세요. 표시할 수치가 없는 비교라면 차이 자체를 설명하는 illustration 또는 focus입니다.',
   'subjects는 화면에 함께 놓을 실제 물체·재료·현상 또는 내부 단면입니다. 알아볼 수 있는 실루엣을 크게 그리고 표면의 무늬나 내부구조 등 특징을 겹치세요. 노드, 상자, 화살표, 글자, 표제, 대상을 대신하는 원이나 아이콘은 그리지 마세요. 화면에 붙는 문자는 앱이 자막으로 제공합니다.',
-  '눈으로 원리를 보여줄 수 있는 자연현상·생물 구조·지리·역사 현장·일상의 작동 원리에는 illustration을 씁니다. 각 구절마다 그 말만 설명하는 별도의 시각자료를 설계하고 shots.subject와 shots.visual에 실제 대상을 명시하세요. 예를 들어 분출을 설명할 때 지하의 마그마 방, 좁은 화산관 속 상승, 지상의 분화구를 각각 다른 장소와 규모에서 그립니다. 한 구도를 재사용하거나 여러 단계 전체를 한 그림에 넣지 마세요. 관찰할 수 있는 결과와 직접 볼 수 없는 원리를 구분합니다. 입체를 돌려 보거나 조립하는 요청은 model3d, 글로만 답하는 요청은 focus입니다.',
+  '눈으로 원리를 보여줄 수 있는 자연현상·생물 구조·지리·역사 현장·일상의 작동 원리에는 illustration을 씁니다. 각 구절마다 그 말만 설명하는 별도의 시각자료를 설계하고 shots.subject와 shots.visual에 실제 대상을 명시하세요. 예를 들어 분출을 설명할 때 지하의 마그마 방, 좁은 화산관 속 상승, 지상의 분화구를 각각 다른 장소와 규모에서 그립니다. 한 구도를 재사용하거나 여러 단계 전체를 한 그림에 넣지 마세요. 관찰할 수 있는 결과와 직접 볼 수 없는 원리를 구분합니다. 분해·조립 과정은 구절별 실제 부품과 결합 위치가 보이는 평면 도해로, 글로만 답하는 요청은 focus로 설명합니다.',
   '같은 장면에서 각각 가리킬 수 있는 대상과 세부 부위는 개별 subject로 두고 짧게 이름을 붙이세요. 예를 들어 차가운 잔의 결로는 잔과 바깥 표면의 물방울을 각각 실제 상대 크기와 위치에 둡니다. 투명한 수증기를 김이나 하얀 구름으로 그리지 않습니다. 보이지 않는 원인은 대사로 설명하고, 내부 구조를 직접 설명할 때만 과학적으로 타당한 단면을 씁니다. 하나의 대상만 설명하면 억지로 개수를 늘리지 마세요.',
   'x,y는 화면 중앙을 50,50으로 한 중심 위치(0~100), size는 짧은 변 대비 크기(12~80)입니다. 주 피사체는 52~75로 큼직하게, 자연스러운 물리적 장면을 이루도록 주변 대상을 배치하세요. 마주 보는 두 대상은 서로 떨어뜨리고 단면은 같은 피사체 안에 맞춥니다. 그리기는 subjects 배열 뒤쪽이 앞에 옵니다.',
   '각 shapes는 0..100 정사각형에 그린 고유의 실루엣과 세부 면입니다. 큰 바탕부터 재질·음영·세부로 대체로 3~5개의 단색 면을 쌓으세요. 어두운 배경에서 읽히는 실제 재료색과 명암을 사용하세요. path는 대문자 M,L,H,V,Q,C,Z와 0~100 숫자만 써서 윤곽을 닫으세요. 예를 들어 새를 그리면 몸통 곡선, 튀어나온 부리, 깃이 겹친 날개를 별도 면으로 묘사합니다. 보통 주 피사체 1~3개면 충분합니다.',
@@ -544,6 +440,23 @@ function formatIllustration(source, cues, intent) {
     });
   }
   if (!subjects.length) return null;
+  // Older reports identify shots by position. Newly authored shots carry the
+  // actual spoken line so a shuffled or missing shot cannot illustrate its neighbour.
+  const authored = Array.isArray(source.shots) ? source.shots.slice(0, 5) : [];
+  let planned = authored;
+  if (authored.some(shot => typeof shot?.caption === 'string')) {
+    const normalize = line => String(line || '').normalize('NFKC').replace(/[\s\p{P}]/gu, '');
+    const anchors = authored.map(shot => normalize(shot?.caption));
+    const used = new Set();
+    planned = cues.map(({ ko }, cue) => {
+      const caption = normalize(ko);
+      const index = anchors[cue] === caption && !used.has(cue) ? cue :
+        anchors.findIndex((anchor, i) => anchor === caption && !used.has(i));
+      if (index < 0) return undefined;
+      used.add(index);
+      return authored[index];
+    });
+  }
   const first = indices.get(0), second = indices.get(1);
   // A drop described as hanging from a leaf starts in contact with its rim.
   if (intent === 'fall' && /물방울|이슬|빗방울/u.test(subjects[first]?.name || '') &&
@@ -554,12 +467,12 @@ function formatIllustration(source, cues, intent) {
   // or whole object + interior. Indices preserve those roles after validation.
   const cutCue = intent === 'cutaway' ? cues.findIndex(({ ko }) =>
     !NO_LITERAL_MOTION.test(ko) && (CUTTING.test(ko) || INTERIOR.test(ko))) : -1;
-  const proposedCut = Array.isArray(source.shots) ? source.shots.find(shot => shot?.action === 'cutaway' &&
-    indices.has(shot.subject) && indices.has(shot.other) && shot.subject !== shot.other) : null;
+  const proposedCut = planned.find(shot => shot?.action === 'cutaway' &&
+    indices.has(shot.subject) && indices.has(shot.other) && shot.subject !== shot.other);
   const whole = proposedCut ? indices.get(proposedCut.subject) : first;
   const interior = proposedCut ? indices.get(proposedCut.other) : second;
   const shots = cues.map(({ ko }, cue) => {
-    const input = Array.isArray(source.shots) ? source.shots[cue] : null;
+    const input = planned[cue];
     const subject = indices.get(input?.subject);
     if (whole !== undefined && interior !== undefined && cutCue >= 0) {
       if (cue === cutCue) return { action: 'cutaway', subject: whole, other: interior };
@@ -581,7 +494,7 @@ function formatIllustration(source, cues, intent) {
     return { action: cue === 0 ? 'reveal' : 'detail', subject: target, other: target };
   });
   for (const [cue, shot] of shots.entries()) {
-    const visual = source.shots?.[cue]?.visual;
+    const visual = planned[cue]?.visual;
     if (typeof visual === 'string' && visual.trim()) shot.visual = visual.trim().slice(0, 300);
   }
   return { type: 'illustration', subjects, shots, cueCount: cues.length };
@@ -609,262 +522,6 @@ function formatCutaway(type, requested, cues) {
     return valid ? proposed : options[Math.min(cue, options.length - 1)];
   });
   return { type, shots, cueCount: cues.length };
-}
-
-function vector(value, min, max) {
-  if (!Array.isArray(value) || value.length !== 3 || !value.every(Number.isFinite)) return null;
-  return value.map(n => Math.max(min, Math.min(max, n)));
-}
-
-function yDirection(rotation) {
-  const [rx, ry, rz] = rotation.map(d => d * Math.PI / 180);
-  const x = Math.sin(rx) * Math.sin(ry), y = Math.cos(rx);
-  return [x*Math.cos(rz) - y*Math.sin(rz), x*Math.sin(rz) + y*Math.cos(rz), Math.sin(rx)*Math.cos(ry)];
-}
-
-function fromWorldRings(part) {
-  const {rings} = part, at = vector(part.at,-3,3), rotate = vector(part.rotate,-180,180);
-  if (!at || !rotate || !Array.isArray(rings) || rings.length < 2 || rings.length > 12 ||
-      !rings.every((p,i) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) &&
-        p[0] >= 0 && p[0] <= 3 && Math.abs(p[1]) <= 3 && (!i || p[1] >= rings[i-1][1]))) return null;
-  const maxRadius = Math.max(...rings.map(p=>p[0]));
-  const lo = rings[0][1], hi = rings.at(-1)[1], mid = (lo+hi)/2, halfHeight = (hi-lo)/2;
-  if (maxRadius < .02 || halfHeight < .02) return null;
-  const center = yDirection(rotate).map((v,i)=>at[i]+v*mid);
-  if (center.some(v=>Math.abs(v)>3)) return null;
-  return {shape:'lathe', at:center, rotate, color:part.color, size:[2*maxRadius,2*halfHeight,2*maxRadius],
-    profile:rings.map(([r,y])=>[r/maxRadius, Math.max(-1,Math.min(1,(y-mid)/halfHeight))])};
-}
-
-// A paired grip needs clearance from its supporting surface. Project the
-// support-to-grip direction perpendicular to the chord joining its anchors.
-function checkSweepClearance(path, course, support) {
-  if (!support || (course !== 'grip' && course !== 'outlet')) return path;
-  const a = path[0], b = path.at(-1), middle = a.slice(0,3).map((v,i)=>(v+b[i])/2);
-  const chord = b.slice(0,3).map((v,i)=>v-a[i]), span = Math.hypot(...chord);
-  if (span < .04) return path;
-  const tangent = chord.map(v=>v/span);
-  let outward = middle.map((v,i)=>v-support.at[i]);
-  const dot = (v,w)=>v.reduce((sum,n,i)=>sum+n*w[i],0);
-  if (course === 'grip') {
-    const along = dot(outward,tangent);
-    outward = outward.map((v,i)=>v-along*tangent[i]);
-  }
-  const normalLength = Math.hypot(...outward);
-  if (normalLength < .025) return path;
-  const normal = outward.map(v=>v/normalLength);
-  // Conservative projected surface radius for the nearest bulky component.
-  const extent = Math.hypot(...support.size.map((v,i)=>v*.5*normal[i]));
-  const projected = p=>dot(normal,p.slice(0,3).map((v,i)=>v-support.at[i]));
-  const radius = Math.max(...path.map(p=>p[3]));
-  if (course === 'outlet') {
-    const distance = extent + Math.max(.18,extent*.28,radius*2) - projected(b);
-    if (distance <= 0 || projected(b) < projected(a)-.1) return path;
-    return path.map((p,j)=>p.map((v,i)=>i===3 ? v : v+normal[i]*distance*j/(path.length-1)));
-  }
-  const gap = Math.max(radius*2.8,span*.29);
-  const offset = Math.max(gap,extent+gap-projected(middle));
-  if (Math.max(...path.map(projected))-projected(middle) >= offset*.83) return path;
-  return [[0,0],[.13,.73],[.35,1],[.65,1],[.87,.73],[1,0]].map(([t,bulge])=>
-    [...a.slice(0,3).map((v,i)=>v+chord[i]*t+normal[i]*offset*bulge),a[3]+(b[3]-a[3])*t]);
-}
-
-function surfaceAnchor(point, body) {
-  if (!body || !['lathe','ellipsoid','cylinder'].includes(body.shape) || body.rotate[0] || body.rotate[2]) return point;
-  const y = 2*(point[1]-body.at[1])/body.size[1];
-  if (Math.abs(y)>=.97) return point;
-  let radius = body.shape === 'ellipsoid' ? Math.sqrt(1-y*y) : 1;
-  if (body.shape === 'lathe') {
-    const i = body.profile.findIndex(p=>p[1]>=y);
-    if (i<=0) return point;
-    const [r0,y0] = body.profile[i-1], [r1,y1]=body.profile[i];
-    radius = r0+(r1-r0)*(y-y0)/Math.max(.00001,y1-y0);
-  }
-  const angle=body.rotate[1]*Math.PI/180, c=Math.cos(angle),s=Math.sin(angle);
-  const dx=point[0]-body.at[0], dz=point[2]-body.at[2];
-  const rho=Math.hypot(2*(c*dx-s*dz)/body.size[0], 2*(s*dx+c*dz)/body.size[2]);
-  if (rho < .08 || Math.abs(rho-radius)>.5) return point;
-  // Embed a fraction of the tube radius so the joint survives smoothing.
-  const scale=Math.max(.02,radius/rho-point[3]*.34/Math.hypot(dx,dz));
-  return [body.at[0]+dx*scale,point[1],body.at[2]+dz*scale,point[3]];
-}
-
-function fromWorldSpine(part, supports) {
-  const input = part.worldSpine;
-  if (!Array.isArray(input) || input.length < 2 || input.length > 12 || typeof part.hollow !== 'boolean' ||
-      !input.every((p,i)=>Array.isArray(p) && p.length===4 && p.every(Number.isFinite) && p[3]>=.025 && p[3]<=1 &&
-        p.slice(0,3).every(v=>Math.abs(v)<=3) && (!i || Math.hypot(...p.slice(0,3).map((v,k)=>v-input[i-1][k]))>.001))) return null;
-  // Attach to the solid whose surface is closest to the first endpoint.
-  // A distant larger body in a multi-object scene must not redirect a pipe.
-  const anchor = input[0];
-  let support, best = Infinity;
-  for (const candidate of supports || []) {
-    const delta = candidate.at.map((v,i)=>anchor[i]-v);
-    const scaled = Math.hypot(...delta.map((v,i)=>v/(candidate.size[i]*.5)));
-    const reach = Math.hypot(...delta)/Math.max(.001,scaled);
-    const distance = Math.abs(scaled-1)*reach;
-    if (distance < best && distance < Math.max(.35,reach*.45)) { best=distance; support=candidate; }
-  }
-  const attached = input.map((p,i)=>((part.course==='grip' && (i===0 || i===input.length-1)) ||
-    (part.course==='outlet' && i===0)) ? surfaceAnchor(p,support) : p);
-  const clipped = checkSweepClearance(attached,part.course,support).map(p=>p.map((v,i)=>i===3 ? v : Math.max(-3,Math.min(3,v))));
-  const path = clipped.filter((p,i)=>!i || p.slice(0,3).some((v,k)=>Math.abs(v-clipped[i-1][k])>.0001));
-  if (path.length < 2) return null;
-  const lo = [0,1,2].map(i=>Math.min(...path.map(p=>p[i]))), hi = [0,1,2].map(i=>Math.max(...path.map(p=>p[i])));
-  const at = lo.map((v,i)=>(v+hi[i])/2);
-  const width = Math.max(...hi.map((v,i)=>v-lo[i]),...path.map(p=>2*p[3]));
-  // An isotropic transform preserves the specified circular bore at every
-  // orientation. Scaling three independent bounding dimensions cannot.
-  const hollow = part.course === 'outlet' || (part.course !== 'grip' && part.hollow);
-  return {shape:'sweep', color:part.color, hollow, at,
-    size:[width,width,width], rotate:[0,0,0], worldScale:true,
-    spine:path.map(p=>[...p.slice(0,3).map((v,i)=>Math.max(-1,Math.min(1,2*(v-at[i])/width))),2*p[3]/width])};
-}
-
-function formatPart(part, supports) {
-  if (!SOLIDS.includes(part?.shape) || typeof part.color !== 'string' || !/^#[\da-f]{6}$/iu.test(part.color)) return null;
-  if (part.shape === 'lathe' && part.rings) return fromWorldRings(part);
-  if (part.shape === 'sweep' && part.worldSpine) return fromWorldSpine(part,supports);
-  if (part.shape === 'torus' && part.orientation) {
-    const {plane,rotate}=part.orientation, d=part.diameters;
-    if (!Array.isArray(d) || d.length!==2 || ![...d,part.thickness].every(v=>Number.isFinite(v) && v>=.04 && v<=6)) return null;
-    const angles={horizontal:[0,0,0],front:[90,0,0],side:[0,0,90]};
-    const orientation=plane==='inclined' ? vector(rotate,-180,180) : Object.hasOwn(angles,plane) ? angles[plane] : null;
-    const at=vector(part.at,-3,3);
-    return at && orientation ? {shape:'torus',at,size:[d[0],part.thickness,d[1]],rotate:orientation,color:part.color} : null;
-  }
-  const at = vector(part.at, -3, 3), size = vector(part.size, .04, 6), rotate = vector(part.rotate, -180, 180);
-  if (!at || !size || !rotate || part.size.some(n => n <= 0)) return null;
-  const solid = { shape: part.shape, at, size, rotate, color: part.color };
-  if (part.shape === 'lathe') {
-    const p = part.profile;
-    if (!Array.isArray(p) || p.length < 2 || p.length > 12 || !p.every((pair, i) =>
-      Array.isArray(pair) && pair.length === 2 && pair.every(Number.isFinite) &&
-      pair[0] >= 0 && pair[0] <= 1 && pair[1] >= -1 && pair[1] <= 1 && (!i || pair[1] >= p[i - 1][1])) ||
-      p[0][1] === p.at(-1)[1] || !p.some(pair => pair[0] > 0)) return null;
-    solid.profile = p.map(([r,y]) => [r,y]);
-  }
-  if (part.shape === 'sweep') {
-    const path = part.spine;
-    const worldScale = part.worldScale === true && size.every(v=>v===size[0]);
-    if (!Array.isArray(path) || path.length < 2 || path.length > 12 || typeof part.hollow !== 'boolean' ||
-        !path.every((p, i) => Array.isArray(p) && p.length === 4 && p.every(Number.isFinite) &&
-          p.slice(0, 3).every(n => Math.abs(n) <= 1) && p[3] >= (worldScale ? .025/3 : .025) && p[3] <= 1 &&
-          (!i || p.slice(0, 3).some((n, axis) => Math.abs(n - path[i-1][axis]) > .001)))) return null;
-    solid.spine = path.map(p => [...p]);
-    solid.hollow = part.hollow;
-    if (worldScale) solid.worldScale=true;
-  }
-  if (part.shape === 'radial') {
-    if (!Number.isInteger(part.blades) || part.blades < 3 || part.blades > 16) return null;
-    solid.blades = part.blades;
-  }
-  return solid;
-}
-
-function cameraView(text) {
-  if (!/보여|보면|보이|보는|보니|보았|봤|본\s*(?:모습|다면)|바라|내려다|올려다|관찰|시점|모습|어떻게\s*생|[면쪽]만|면도/u.test(text)) return null;
-  // Shared particles in “위와 옆에서 보면” belong to both viewpoints.
-  const angles = text.replace(/(위|옆|뒤|앞)(?:와|과|랑|하고)\s*(?=(?:위|옆|뒤|앞)(?:쪽)?에서)/gu,'$1에서 ');
-  const matches = [
-    ['back', /뒤(?:쪽|편|에서|로)|뒷면|후면/u],
-    ['top', /위(?:쪽에서|에서)|윗면|상면|조감/u],
-    ['side', /옆(?:에서|으로|쪽|면)|측면/u],
-    ['front', /앞(?:에서|쪽|면)|정면/u],
-  ].filter(([,pattern]) => pattern.test(angles));
-  return matches.length === 1 ? matches[0][0] : null;
-}
-
-function shaftAxis(part, fallback) {
-  if (!part) return fallback;
-  const components = yDirection(part.rotate).map(Math.abs);
-  return AXES[components.indexOf(Math.max(...components))];
-}
-
-function detailView(object) {
-  const sweep = object.parts.find(p=>p.shape === 'sweep' && p.worldScale);
-  if (sweep) {
-    const span = [0,1,2].map(i=>(Math.max(...sweep.spine.map(p=>p[i]))-Math.min(...sweep.spine.map(p=>p[i])))*sweep.size[i]);
-    // Face the plane of the curve so its aperture or bend remains visible.
-    if (span[0] > 1.6*span[2] && span[1] > 1.6*span[2]) return 'front';
-    if (span[2] > 1.6*span[0] && span[1] > 1.6*span[0]) return 'side';
-    if (span[0] > 1.6*span[1] && span[2] > 1.6*span[1]) return 'top';
-  }
-  return 'threeQuarter';
-}
-
-function alignDescribedRings(objects, cues, question) {
-  const groups=objects.filter(o=>o.parts.some(p=>p.shape==='torus'));
-  for (const group of groups) {
-    const lines=[question,...cues.map(c=>c.ko)].filter(line=>groups.length===1 || line.includes(group.name));
-    const horizontal=lines.some(line=>/고리|원환|반지|링|바퀴/u.test(line) &&
-      /적도면|적도\s*평면|수평(?:면|으로|인|한)|지면과\s*평행/u.test(line) &&
-      !/기울어진|(?:수평|평행).{0,5}(?:아니|않|아닌)/u.test(line));
-    if (horizontal) for (const p of group.parts) if (p.shape==='torus') p.rotate=[0,0,0];
-  }
-}
-
-const CAMERA_TURN = /돌려\s*(?:서\s*)?(?:보|살펴)|돌려가며|회전시켜\s*보|여러\s*각도|시점.{0,5}(?:바꾸|돌)|카메라.{0,8}(?:돌|회전)/u;
-const BODY_TURN = /돌아|돌며|돌고|돌게|돈다|돕니다|빙글|자전|공전|회전(?:하|합|해|시|한|을\s*합)/u;
-
-function formatModel(source, cues, question, intent) {
-  if (!Array.isArray(source.objects)) return null;
-  const objects = [], indices = new Map();
-  const solids = new Map(), supports = [];
-  for (const object of source.objects.slice(0,6)) {
-    if (!Array.isArray(object?.parts)) continue;
-    for (const p of object.parts.slice(0,16)) {
-      if (p?.shape === 'sweep') continue;
-      const solid = formatPart(p);
-      solids.set(p,solid);
-      if (solid && ['box','cylinder','lathe','ellipsoid'].includes(solid.shape)) supports.push(solid);
-    }
-  }
-  for (const [index, object] of source.objects.slice(0, 6).entries()) {
-    if (typeof object?.name !== 'string' || !object.name.trim() || !Array.isArray(object.parts)) continue;
-    const parts = object.parts.slice(0, 16).map(p=>solids.has(p) ? solids.get(p) : formatPart(p,supports)).filter(Boolean);
-    if (!parts.length) continue;
-    indices.set(index, objects.length);
-    objects.push({ name: object.name.trim().slice(0, 48), parts });
-  }
-  if (!objects.length) return null;
-  alignDescribedRings(objects,cues,question);
-  const requestedView = cameraView(question);
-  let rotor = -1;
-  if (intent === 'assembly3d' && objects.length > 1) {
-    rotor = objects.findIndex(obj => obj.parts.some(part => part.shape === 'radial'));
-    if (rotor < 0) rotor = objects.findIndex(obj => /날개|로터|회전자|회전체|프로펠러|임펠러/u.test(obj.name));
-    if (rotor < 0) rotor = indices.get(0) ?? -1;
-  }
-  const shaft = objects[rotor]?.parts.find(p => p.shape === 'radial') || objects[rotor]?.parts.find(p => p.shape === 'cylinder');
-  const shots = cues.map(({ ko }, cue) => {
-    const shot = Array.isArray(source.shots) ? source.shots[cue] : null;
-    const mentioned = objects.findIndex(object => ko.includes(object.name));
-    let subject = indices.get(shot?.subject) ?? Math.max(0, mentioned);
-    let action = indices.has(shot?.subject) && MODEL_ACTIONS.includes(shot.action) ? shot.action : 'show';
-    const bodyTurn = BODY_TURN.test(ko) && !NO_LITERAL_MOTION.test(ko) && !/카메라|시점|멈추|정지/u.test(ko);
-    const changed = cue>0 && subject!==indices.get(source.shots?.[cue-1]?.subject);
-    const overview = /전체|각\s*부분|모든\s*부품|조립된\s*모습/u.test(ko);
-    const cameraTurn = CAMERA_TURN.test(ko) || (!bodyTurn && CAMERA_TURN.test(question) &&
-      ((intent==='parts3d' && cue===0) || (cue===cues.length-1 && (intent!=='parts3d' || !changed || overview))));
-    if (cameraTurn && ['show','highlight','orbit','rotate','spin'].includes(action)) action='orbit';
-    else if (action==='orbit' || (['spin','rotate'].includes(action) && !bodyTurn)) action='show';
-    if (action === 'show' && !overview && changed && objects.length > 1) action = 'highlight';
-    let other = subject;
-    if (action === 'separate' || action === 'approach') {
-      other = indices.get(shot.other) ?? subject;
-      if (other === subject) action = 'highlight';
-    }
-    if (action === 'section') other = indices.get(shot.other) ?? subject;
-    let axis = AXES.includes(shot?.axis) ? shot.axis : 'y';
-    if (rotor >= 0 && bodyTurn && !cameraTurn) {
-      subject = rotor; other = rotor; action = 'spin'; axis = shaftAxis(shaft, axis);
-    }
-    const plannedView = VIEWS.includes(shot?.view) ? shot.view : 'threeQuarter';
-    const framedView = action === 'highlight' && plannedView === 'threeQuarter' ? detailView(objects[subject]) : plannedView;
-    return { action, subject, other, axis, view: requestedView || cameraView(ko) || framedView };
-  });
-  return { type: 'model3d', objects, shots, cueCount: cues.length };
 }
 
 function quantityText(text) {
@@ -970,7 +627,7 @@ function formatQuantity(source, cues, question) {
 }
 
 function formatScene(source, headline, cues, intent, question = '') {
-  if (source?.type === 'contrast' && (!intent || intent === 'contrast' || intent === 'flat')) {
+  if (source?.type === 'contrast' && (!intent || intent === 'contrast')) {
     const normalized = value => value.normalize('NFKC').toLowerCase().replace(/[\s\p{P}]/gu, '');
     const lines = cues.map(({ko}) => normalized(ko));
     const context = [normalized(question), ...lines];
@@ -991,9 +648,9 @@ function formatScene(source, headline, cues, intent, question = '') {
   }
   if (Object.hasOwn(CUTAWAY_SHOTS, intent)) return formatCutaway(intent, source?.shots, cues);
   if (intent === 'focus' && source?.type !== 'focus') source = { type: 'focus', labels: [headline] };
-  if (source?.type === 'model3d' && intent !== 'flat') {
-    const model = formatModel(source, cues, question, intent);
-    if (model) return model;
+  if (source?.type === 'model3d') {
+    const plates = flattenLegacyScene(source, cues, question);
+    if (plates) return plates;
   }
   if (source?.type === 'quantity') {
     const quantity = formatQuantity(source, cues, question);
@@ -1102,9 +759,7 @@ async function ask(body, env, signal) {
   const intent = visualIntent(question);
   const direction = intent === 'pastry-cutaway' ? '팥붕어빵의 단면이 보이기까지 노릇하게 구워진 겉(exterior), 반을 가르는 순간(cut), 잘린 반죽층 속 짙은 팥소(inside)를 차례로 관찰합니다. 세 장면을 각각 한 구절로 읽으며 해당 컷을 shots에 씁니다. 질문에서 지정한 속재료와 겉모습의 특징을 설명하세요.' :
     intent === 'sound-cutaway' ? '공기 중 소리가 전달되는 과정을 세 장면으로 설명하세요. 음원 소자의 진동(source), 입자의 국소 왕복 운동과 압력 변화의 전달(medium), 수신 지점에 있는 고막의 진동(ear)을 각각 한 구절로 읽고 해당 컷을 shots에 씁니다. 소리를 인식하는 기관은 뇌입니다.' :
-    intent === 'parts3d' ? '질문이 이름을 든 각각의 부품을 반드시 별개 object에 놓고 질문 순서로 이름을 붙입니다. 본문 각 구절은 그 부품이 어디에 어떻게 맞닿는지 한 가지씩 설명하며 shots.subject는 그 object를 가리킵니다. 소개할 때는 highlight, 전체 시점을 돌려 보는 구절만 orbit입니다.' :
-    intent === 'assembly3d' ? '0번에는 실제로 같이 회전하는 부품만 조립하고 1번에는 고정된 받침 또는 하우징을 둡니다. 회전 원리를 말하는 구절에 spin 0을 직접 맞추세요. ' +
-      (RADIAL_BLADES.test(question) ? '이 장치의 주요 회전부는 축 주위에 반복되는 날개입니다. 0번의 눈에 잘 보이는 실제 날개를 shape=radial로 만들고 Y 축 방향의 원통 회전축을 같은 각도로 돌려 맞추세요. 날개를 가리는 통이나 원반을 앞에 놓지 마세요.' : '') : ILLUSTRATION_DIRECTION[intent];
+    intent === 'physical' ? '이 질문의 시각자료는 2D입니다. 형태와 작동 원리를 설명할 때에는 독립적인 관찰 3~5가지를 정하고 각 관찰을 한 본문 구절과 한 컷에 연결하세요. 특정 면을 물으면 모든 컷에서 그 방향을 유지하며 서로 다른 특징을 보여주세요. 다른 각도를 함께 요청하면 각각 그 시점에 맞춥니다. 직전 대화에만 이름이 나오는 장치도 각 컷 설명에 이름을 풀어쓰세요.' : ILLUSTRATION_DIRECTION[intent];
   const messages = [{ role: 'system', content: [SAGE_INSTRUCTIONS, direction, '현재 한국 시각: ' + seoulNow].filter(Boolean).join('\n') }];
   for (const turn of history.slice(-6)) {
     if (!turn || typeof turn.question !== 'string' || typeof turn.answer !== 'string') {
@@ -1117,7 +772,7 @@ async function ask(body, env, signal) {
   const response = await callOpenAI('/chat/completions', {
     model: env.OPENAI_MODEL || 'gpt-4.1-mini',
     messages,
-    response_format: reportFormatFor(intent,question),
+    response_format: reportFormatFor(intent),
     max_completion_tokens: Object.hasOwn(CUTAWAY_SHOTS, intent) ? 2000 : 4800,
     store: false,
   }, env, signal);
@@ -1142,11 +797,27 @@ const maxImageBytes = 3 * 1024 * 1024;
 // Each role asks for a different piece of visual evidence, even when a short
 // answer needs more than one material during the same spoken clause.
 const MATERIAL_VIEWS = {
-  context: 'Depict the actual setting or starting condition. Put the viewer where the subject or relationship in the sentence can be recognised in context.',
-  mechanism: 'Make this shot an extreme close-up from the physical point where the change happens. Put the camera beside or inside that feature. Fill the frame edge to edge with the working material and its immediate boundary. For a path or channel, show a short stretch and its walls from within; both endpoints and the outer silhouette of the parent object remain outside the frame. For an internal process, make a component-scale sectional view. The local change must read clearly at thumbnail size.',
-  result: 'Show the observable state, consequence or use described by the sentence from the viewpoint of someone encountering it. Depict the evidence itself and its immediate surroundings.',
-  evidence: 'Show the specific feature or event that makes this statement observable from its own physically meaningful viewpoint and scale.',
+  context: 'Establish the subject in its actual setting. Include a meaningful reference for scale and the distinctive outline or arrangement named in the sentence.',
+  mechanism: 'Isolate the working region or distinguishing detail in this sentence. Show direct evidence such as two contacting surfaces or a hinge attached to its support at component scale. If that region is concealed, draw a flat technical section with one consistent cut plane and visible boundaries. Retain an explicitly requested viewing direction unless the caption describes a section.',
+  result: 'Show the observable state, consequence or use described by the sentence from where a person would encounter that evidence. For a static form, select a distinct feature visible on the named face.',
+  evidence: 'Show the individual feature or event that supports this statement. Convey the evidence through a different subject, feature or physical arrangement within the requested viewpoint.',
 };
+
+// A planner can copy an adjacent mechanism into the outcome shot. Discard its
+// notes only when they name multiple terms from a different clause and none of
+// the distinctive terms in this clause. A merely short or broad note is valid.
+function describesAnotherCue(visual, cue, narration) {
+  if (narration.length < 2) return false;
+  const terms = narration.map(line => new Set((line.toLowerCase().match(/[\p{L}]{2,}/gu) || [])
+    .map(word => word.replace(/(?:으로|에서|에게|에는|에도|처럼|부터|까지|[은는이가을를의과와에도])$/u, ''))
+    .filter(word => word.length >= 2 && !/니다$|어요$|예요$|이에요$|(?:이|그|저)것$/u.test(word))));
+  const current = terms[cue];
+  const others = terms.filter((_, index) => index !== cue);
+  const specific = [...current].filter(word => others.every(words => !words.has(word)));
+  const note = visual.toLowerCase();
+  if (!specific.length || specific.some(word => note.includes(word))) return false;
+  return others.some(words => [...words].filter(word => !current.has(word) && note.includes(word)).length >= 2);
+}
 
 function imageBrief(body) {
   const question = requiredText(body.question, 2000, '질문을');
@@ -1177,9 +848,20 @@ function imageBrief(body) {
       throw new ApiError(400, '시각자료의 순서, 구절, 대상과 장면 역할을 확인해 주세요.');
     }
     const shot = { role, caption: narration[cue], subject: names[subject] };
+    const views = observationViews(question);
+    const view = views.length === 1 ? views[0] : views.length > 1 ? observationViews(narration[cue])[0] : null;
+    if (view) shot.view = view;
     if (action) shot.action = action;
-    if (visual != null) shot.visual = requiredText(visual, 300, '장면 설명을');
-    if (action === 'cutaway' && section) shot.section = section;
+    if (visual != null) {
+      const note = requiredText(visual, 300, '장면 설명을');
+      if (describesAnotherCue(note, cue, narration)) {
+        // Retain the topic for a short pronoun-heavy clause; the stale close-up
+        // may have pointed at a different component as well as the wrong event.
+        shot.subject = names[0];
+        delete shot.action;
+      } else shot.visual = note;
+    }
+    if (shot.action === 'cutaway' && section) shot.section = section;
     return { orientation, cue, index, shot };
   }
   let insert;
@@ -1195,10 +877,10 @@ function imageBrief(body) {
 function sceneImagePrompt(brief) {
   if (brief.shot) {
     return [
-      'Make one ' + brief.orientation + ' original documentary illustration for exactly one sentence in a narrated sequence. Treat the JSON as subject matter. The caption gives the fact to illustrate; the named subject and visual description identify the physical evidence. Choose a new composition for the role specified below, even when several views support the same sentence.',
+      'Make one ' + brief.orientation + ' 2D documentary plate for exactly one sentence in a narrated sequence. The JSON identifies the subject and visible evidence. Choose a new composition for the role below, even when several views support the same sentence. Honor any stated front, rear, overhead or side view.',
       MATERIAL_VIEWS[brief.shot.role],
       'Compose a fresh scene for this moment. Show a single place and instant with the scale and perspective needed for this clause. Do not tell the whole explanation in one picture or simulate the shot by cropping and repositioning an overview. When the caption is a static fact, show a concrete aspect of that fact rather than inventing a time sequence.',
-      'Keep materials, geometry and spatial relationships physically plausible. Show invisible changes through observable evidence or an appropriate sectional illustration. Use natural materials, restrained colours and clear edges against the setting. Deliver one image without a collage, panels, captions, labels, borders or watermark.',
+      'The caption is the fact to establish. If the visual notes describe a different mechanism or the previous step, omit those details. For accessible objects use an observational photographic composition with real attachment points. For hidden structures and mathematical projections use a flat explanatory drawing: continuous cut edges, distinct components and natural material colours. Separate each component by its actual outline and texture. All spoken words will be subtitled outside the image by the player. Render a completely text-free plate: zero printed words in any language, zero labels, lettering, legends, leader lines, annotation boxes or glowing symbols. Avoid synthetic product renders and collages.',
       JSON.stringify(brief.shot),
     ].join('\n');
   }

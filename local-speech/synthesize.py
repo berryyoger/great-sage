@@ -1,5 +1,7 @@
-"""Read one UTF-8 {"spoken": "..."} request and write a mono PCM WAV to stdout."""
+"""Render a Japanese PCM WAV; --stream reuses the F1 model for consecutive requests."""
+import base64
 from contextlib import redirect_stdout
+from functools import lru_cache
 import io
 import json
 from pathlib import Path
@@ -15,6 +17,7 @@ MODEL = Path(__file__).resolve().parents[1] / ".local-tts" / "sherpa-onnx-supert
 HIRAGANA = str.maketrans({code: code - 0x60 for code in range(0x30A1, 0x30F7)})
 
 
+@lru_cache(maxsize=1)
 def load_voice():
     network = sherpa.OfflineTtsSupertonicModelConfig(
         duration_predictor=str(MODEL / "duration_predictor.int8.onnx"),
@@ -89,15 +92,28 @@ def synthesize(spoken, marker=False):
     return output.getvalue()
 
 
-def main():
-    request = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+def render_request(raw):
+    request = json.loads(raw.decode("utf-8"))
     spoken = request.get("spoken") if isinstance(request, dict) else None
     if not isinstance(spoken, str) or not spoken.strip() or len(spoken) > 1800:
         raise ValueError("Invalid speech request")
     # Third-party diagnostics must never enter the binary stdout protocol.
     with redirect_stdout(sys.stderr):
-        data = synthesize(spoken.strip(), marker=request.get("marker") is True)
-    sys.stdout.buffer.write(data)
+        return synthesize(spoken.strip(), marker=request.get("marker") is True)
+
+
+def main():
+    if "--stream" not in sys.argv:
+        sys.stdout.buffer.write(render_request(sys.stdin.buffer.read()))
+        return
+    for line in sys.stdin.buffer:
+        try:
+            encoded = base64.b64encode(render_request(line))
+        except (OSError, RuntimeError, ValueError) as exc:
+            print("Local Japanese synthesis failed:", type(exc).__name__, file=sys.stderr)
+            encoded = b""
+        sys.stdout.buffer.write(encoded + b"\n")
+        sys.stdout.buffer.flush()
 
 
 if __name__ == "__main__":

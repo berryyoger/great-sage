@@ -1,8 +1,6 @@
 import { buildIllustration } from './illustration.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
-const physical = new Set(['move', 'fall', 'rise', 'turn', 'pulse', 'cutaway']);
-let nextId = 0;
 
 function add(parent, tag, attrs = {}) {
   const node = document.createElementNS(SVG, tag);
@@ -20,72 +18,21 @@ function diagramPanel(group, scene, x, y, width, height, compact) {
   return buildIllustration(panel, scene, compact);
 }
 
-// Give an actual moving subject its own full-stage beat, once per clause.
-// A reference photograph never has to double as a diagram or a moving object.
-function actionCut(frame, photo, material, compact) {
-  if (!physical.has(material.action) || material.part !== Math.floor(material.parts / 2)) return;
-  const { width, height, scene } = material;
-  const group = add(frame, 'g', { 'data-action-cut': material.action });
-  const animate = diagramPanel(group, scene, 0, 0, width, height, compact);
-  if (!animate) { group.remove(); return; }
-  const result = material.role === 'result';
-  let wasVisible;
-  return (within, reduced) => {
-    const visible = !reduced && (result ? within < .43 : within >= .53);
-    if (wasVisible !== visible) {
-      group.setAttribute('display', visible ? 'inline' : 'none');
-      photo.setAttribute('display', visible ? 'none' : 'inline');
-      wasVisible = visible;
-    }
-    if (visible) {
-      const movement = result ? within / .43 : (within - .53) / .47;
-      animate((material.cue + limit(movement)) / scene.cueCount, false, material.cue);
-    }
-  };
-}
-
-// Extract actual edges from this source: a brief travelling band resolves
-// contours into surface colour. The image plane stays fixed for the entire shot.
-function contourPass(frame, image, material) {
-  const { width, height, role, action } = material;
-  const id = 'material-' + ++nextId;
-  image.id = id;
-  const defs = add(frame, 'defs');
-  const filter = add(defs, 'filter', { id: id + '-contour', x: 0, y: 0, width: '100%', height: '100%',
-    'color-interpolation-filters': 'sRGB' });
-  add(filter, 'feColorMatrix', { type: 'saturate', values: 0 });
-  add(filter, 'feConvolveMatrix', { order: 3, kernelMatrix: '-1 -1 -1 -1 8 -1 -1 -1 -1',
-    divisor: .65, preserveAlpha: 'true' });
-  const clip = add(defs, 'clipPath', { id: id + '-window' });
-  const window = add(clip, 'rect', { width, height });
-  const edge = add(frame, 'g', { 'clip-path': 'url(#' + clip.id + ')', style: 'mix-blend-mode:screen' });
-  add(edge, 'use', { href: '#' + id, filter: 'url(#' + filter.id + ')' });
-  const vertical = ['rise', 'fall', 'cutaway'].includes(action) || role === 'result';
-  const dimension = vertical ? height : width, axis = vertical ? 'y' : 'x';
-  window.setAttribute(vertical ? 'height' : 'width', dimension * .22);
-  return (within, reduced) => {
-    const t = ease(within / .48);
-    edge.setAttribute('display', reduced || t === 1 ? 'none' : 'inline');
-    if (reduced || t === 1) return;
-    const front = (action === 'rise' || role === 'result') ? 1 - t : t;
-    window.setAttribute(axis, (1.22 * front - .22) * dimension);
-    edge.setAttribute('opacity', .65 * Math.sin(Math.PI * t));
-  };
-}
-
-export function buildMaterialImage(group, material, compact) {
+// Each photograph or plate stays intact from the cut to the next spoken beat.
+export function buildMaterialImage(group, material) {
   const { width, height } = material;
   const frame = add(group, 'svg', { width, height, viewBox: '0 0 ' + width + ' ' + height,
     'data-illustration': '', 'data-material-index': material.index, 'data-cue': material.cue,
     'data-action': material.action, 'data-material-motion': material.action, overflow: 'hidden' });
-  const photo = add(frame, 'g');
-  const picture = add(photo, 'image', { href: material.url, width, height, 'data-scene-image': '',
-    'data-image-role': material.role, 'aria-label': material.title });
-  const trace = contourPass(photo, picture, material);
-  const animate = actionCut(frame, photo, material, compact);
+  const picture = add(frame, 'image', { href: material.url, width, height, 'data-scene-image': '',
+    'data-image-role': material.role, 'aria-label': material.credit?.title || material.title });
   return (progress, reduced, cue, within) => {
-    trace(within, reduced);
-    animate?.(within, reduced);
+    if (material.stillUrl) {
+      const url = reduced ? material.stillUrl : material.url;
+      if (picture.getAttribute('href') !== url) picture.setAttribute('href', url);
+    }
+    const opacity = reduced ? 1 : .65 + .35 * ease(within / .14);
+    picture.setAttribute('opacity', opacity);
   };
 }
 

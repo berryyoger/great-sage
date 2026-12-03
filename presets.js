@@ -107,26 +107,3 @@ export function matchPreset(question) {
   if (isEclipse(query)) return eclipse;
   return isWeight(query) ? weight : null;
 }
-
-const viewpoints = {
-  '앞': ['front', '앞', '正面'],
-  '옆': ['side', '옆', '側面'],
-  '뒤': ['back', '뒤', '背面'],
-  '위': ['top', '위', '真上'],
-};
-
-// A camera-only follow-up can keep the exact mesh the user just saw.
-// Questions that name a different subject still go through answer generation.
-export function matchModelView(question, previous) {
-  if (previous?.scene?.type !== 'model3d') return null;
-  const words = question.normalize('NFKC').replace(/\s+/gu, '').replace(/[.!?。？！]+$/u, '');
-  const match = /^(?:이번에?는|이번엔|그러면|그럼)?(?:방금(?:본|보여준)?)?(?:(?:그|이|같은)(?:모형|모델|물체|거|것)(?:를|을|도)?|그걸|이걸)?(앞|옆|뒤|위)(?:쪽|편|면)?(?:에서도?|에서|으로|로|을|도)?(?:돌려(?:서)?)?(?:다시)?(?:보여줘요?|보여주세요|볼래요?|보자)$/u.exec(words);
-  if (!match) return null;
-  const [view, ko, ja] = viewpoints[match[1]];
-  const spoken = '같은 모형을 ' + ko + '에서 본 모습입니다.';
-  return { kind: 'answer', headline: spoken, spoken, details: [], localJapaneseSpeech: previous.localJapaneseSpeech,
-    cues: [{ ja: '了。', ko: '알겠습니다.' }, { ja: '同じ模型を' + ja + 'から見た様子です。', ko: spoken }],
-    scene: { type: 'model3d', objects: previous.scene.objects, cueCount: 1,
-      shots: [{ action: previous.view === view ? 'show' : 'orbit', subject: 0, other: 0,
-        axis: 'y', fromView: previous.view || 'threeQuarter', view }] } };
-}

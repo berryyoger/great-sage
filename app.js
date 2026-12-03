@@ -3,7 +3,9 @@ import { mountOrb } from './orb.js';
 import { mountStage } from './stage.js';
 import { asMaterialScene } from './material-scene.js';
 import { planMaterials, timeMaterials } from './storyboard.js';
-import { matchPreset, matchModelView } from './presets.js';
+import { matchPreset } from './presets.js';
+import { flattenLegacyScene } from './flat-scene.js';
+import { selectReferenceMaterials } from './reference-photos.js';
 import { createPlayer } from './playback.js';
 import { createDeviceVoice } from './device-voice.js';
 import { createQuestionRecorder } from './record-question.js';
@@ -48,7 +50,6 @@ let interacted = false;
 let micState = 'off';
 let phase = '';
 let turn = null;
-let lastModelReport = null;
 let lastCue = -1;
 let returnTimer;
 let feedbackTimer;
@@ -115,7 +116,22 @@ function heard(value = '') {
 function idle() {
   document.body.dataset.view = 'idle';
   document.body.dataset.cue = 'body';
+  showCredit();
   stage.idle();
+}
+function showCredit(credit) {
+  const node = el('material-credit');
+  node.hidden = !credit;
+  if (!credit) return;
+  const source = node.querySelector('[data-source]');
+  source.href = credit.sourceUrl;
+  source.textContent = credit.author;
+  const details = [credit.title, credit.changes].filter(Boolean).join(' · ');
+  source.title = details;
+  source.setAttribute('aria-label', credit.author + ' · ' + details);
+  const license = node.querySelector('[data-license]');
+  license.textContent = credit.license;
+  license.href = credit.licenseUrl || credit.sourceUrl;
 }
 function resetTurn() {
   clearTimeout(returnTimer);
@@ -123,7 +139,7 @@ function resetTurn() {
   turn = null;
   previous?.controller.abort();
   for (const material of previous?.materials || []) {
-    if (material.image) URL.revokeObjectURL(material.image.url);
+    if (material.image?.url.startsWith('blob:')) URL.revokeObjectURL(material.image.url);
   }
   player.stop();
   deviceVoice.stop();
@@ -148,7 +164,10 @@ function scheduleReturn(completed) {
 function showFinalImage(current) {
   const { scene } = current.report;
   const last = current.materials?.at(-1);
-  if (last) stage.show(scene, 1, 1, last.cue, { ...last, ...last.image }, 1);
+  if (last) {
+    stage.show(scene, 1, 1, last.cue, { ...last, ...last.image }, 1);
+    showCredit(last.image?.credit);
+  }
 }
 function complete() {
   if (!turn?.report) return;
@@ -243,12 +262,7 @@ function paintCue(index, progress, withinCue, caption, timing) {
   if (index !== lastCue) {
     lastCue = index;
     turn.cueMaterials = timeMaterials(turn.materials || [], bodyCue, timing);
-    if (bodyCue >= 0) {
-      const { scene, localJapaneseSpeech } = turn.report;
-      lastModelReport = scene?.type === 'model3d'
-        ? { scene, localJapaneseSpeech, view: scene.shots[bodyCue]?.view }
-        : null;
-    }
+    if (bodyCue < 0) showCredit();
     const cue = turn.report.cues[index];
     const intro = index === 0 && openingMarker(cue?.ja);
     document.body.dataset.cue = intro === kaiMarker ? 'kai' : intro ? 'intro' : 'body';
@@ -262,6 +276,7 @@ function paintCue(index, progress, withinCue, caption, timing) {
   if (segment && turn.activeMaterial?.index !== segment.material.index) {
     // Bind once at the cut; a late file may join on replay without interrupting this shot.
     turn.activeMaterial = { ...segment.material, ...segment.material.image };
+    showCredit(turn.activeMaterial.credit);
   }
   const materialProgress = segment && (withinCue - segment.start) / (segment.end - segment.start);
   const bodyCues = Math.max(1, turn.report.cues.length - turn.bodyOffset);
@@ -365,6 +380,15 @@ async function fetchScenePlate(brief, signal) {
   }
 }
 
+async function loadReference(reference, signal) {
+  if (!reference) return;
+  const image = new Image();
+  image.src = reference.url;
+  try { await image.decode(); } catch { return; }
+  signal.throwIfAborted();
+  return { ...reference, width: image.naturalWidth, height: image.naturalHeight };
+}
+
 function prepareMaterials(current) {
   const { question, report } = current;
   const { headline, cues } = report;
@@ -374,6 +398,7 @@ function prepareMaterials(current) {
   const materials = planMaterials(scene, body);
   if (!materials.length) return;
   current.materials = materials;
+  const references = selectReferenceMaterials(question, materials);
   const section = requestedSection(question, scene);
   const brief = { question, headline, cues: body.map(cue => cue.ko), subjects: scene.subjects.map(subject => subject.name),
     layout: scene.subjects.map(({ x, y }) => ({ x, y })), section: section && { shell: section.shell, interior: section.interior },
@@ -386,9 +411,13 @@ function prepareMaterials(current) {
       if (signal.aborted) return;
       const { index, cue, subject, role, action, visual } = material;
       try {
-        const image = await fetchScenePlate({ ...brief, shot: { index, cue, subject, role, action, visual } }, signal);
+        const image = await loadReference(references[index], signal) ||
+          await fetchScenePlate({ ...brief, shot: { index, cue, subject, role, action, visual } }, signal);
         if (!image) continue;
-        if (turn !== current || signal.aborted) { URL.revokeObjectURL(image.url); return; }
+        if (turn !== current || signal.aborted) {
+          if (image.url.startsWith('blob:')) URL.revokeObjectURL(image.url);
+          return;
+        }
         material.image = image;
       } catch {
         // A failed source keeps its own narrated drawing. Never borrow another sentence's image.
@@ -430,7 +459,7 @@ async function ask(raw) {
   setPhase('thinking');
   let deadline;
   try {
-    let report = matchModelView(question, lastModelReport) || matchPreset(question);
+    let report = matchPreset(question);
     if (!report) {
       // A newly drawn illustration shares the answer request with the narration.
       deadline = setTimeout(() => current.controller.abort(new DOMException('Answer timed out','TimeoutError')), 60000);
@@ -450,8 +479,10 @@ async function ask(raw) {
     }
     if (current !== turn) return;
     if (!report?.cues?.length || !report.scene) throw new Error('응답 형식을 읽을 수 없습니다. 다시 시도해 주세요.');
-    current.report = report;
     current.bodyOffset = openingMarker(report.cues[0].ja) ? 1 : 0;
+    const body = report.cues.slice(current.bodyOffset);
+    const scene = flattenLegacyScene(report.scene, body, question);
+    current.report = { ...report, scene: scene || { type: 'focus', labels: [report.headline] } };
     prepareMaterials(current);
     history = [...history, { question, answer: report.spoken }].slice(-6);
     save('sessionStorage', sessionKey, history);

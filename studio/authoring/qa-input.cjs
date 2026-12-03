@@ -50,7 +50,7 @@ async function exercise(browser, width, height) {
     const activate = locator => mobile ? locator.tap() : locator.click();
 
     async function verifyAnswer(count) {
-      await page.locator('#answer-glyph').waitFor();
+      await page.locator('body[data-state=speaking][data-cue=kai] #answer-glyph').waitFor();
       const turns = await page.evaluate(() => JSON.parse(sessionStorage.getItem('sage:turns:1') || '[]'));
       assert.equal(turns.length, count, 'Each submission must add exactly one answer');
       assert.equal(turns.at(-1).question, question);
@@ -130,7 +130,7 @@ async function exercise(browser, width, height) {
     await fallback.waitFor({ timeout: 8000 });
     await fallback.fill(question);
     await activate(unsupported.locator('#form button[type=submit]'));
-    await unsupported.locator('#answer-glyph').waitFor();
+    await unsupported.locator('body[data-state=speaking][data-cue=kai] #answer-glyph').waitFor();
 
     console.log(`${width}×${height} passed: text button, Korean IME/Enter, direct speech, switch/cancel, denied and unsupported microphone`);
   } finally { await context.close(); }
@@ -186,6 +186,7 @@ async function checkPendingMicrophone(browser) {
     await keyboard.click();
     await sage.click();
     await page.waitForFunction(() => !!window.testRecognition && document.body.dataset.state === 'waiting');
+    assert.ok(await page.locator('.presence #answer-glyph').isVisible(), 'The wake-word standby disc should display 「解」');
     gate = holdStatus();
     const preflight = page.waitForRequest(statusPattern);
     await mic.click();
@@ -200,6 +201,7 @@ async function checkPendingMicrophone(browser) {
     await mic.click();
     await page.waitForFunction(() => window.testTrack?.readyState === 'live' &&
       document.body.dataset.state === 'listening');
+    assert.equal(await page.locator('#answer-glyph').isVisible(), false, 'Recording should show the listening state');
     await page.evaluate(hideAndReturnToTab);
     await page.waitForFunction(() => window.testTrack.readyState === 'ended' &&
       !!window.testRecognition && document.body.dataset.state === 'waiting');

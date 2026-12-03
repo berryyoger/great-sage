@@ -62,6 +62,24 @@ function observePlayback() {
   };
 }
 
+function readKaiDisc(glyph) {
+  const disc = glyph.parentElement;
+  const discRect = disc.getBoundingClientRect();
+  const glyphRect = glyph.getBoundingClientRect();
+  const plate = getComputedStyle(disc, '::before');
+  const radius = discRect.width / 2;
+  const x = discRect.left + radius, y = discRect.top + discRect.height / 2;
+  return {
+    x, y, diameter: discRect.width,
+    centered: Math.abs(x - glyphRect.left - glyphRect.width / 2) < 1 &&
+      Math.abs(y - glyphRect.top - glyphRect.height / 2) < 1,
+    inside: [glyphRect.left, glyphRect.right].every(edge =>
+      [glyphRect.top, glyphRect.bottom].every(side => Math.hypot(x - edge, y - side) < radius)),
+    visible: disc.matches('.presence') && glyph.checkVisibility({ visibilityProperty: true }) &&
+      plate.display !== 'none' && plate.borderRadius === '50%' && Math.abs(discRect.width - discRect.height) < 1,
+  };
+}
+
 async function checkViewport(browser, width, height) {
   const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'no-preference' });
   const errors = [];
@@ -81,7 +99,11 @@ async function checkViewport(browser, width, height) {
     });
     assert.equal(await page.locator('#form').isVisible(), false, 'Input should start closed');
     const answerGlyph = page.locator('#answer-glyph');
-    assert.equal(await answerGlyph.isVisible(), false, '解 should be hidden before asking a question');
+    assert.equal(await answerGlyph.textContent(), '「解」');
+    const idleDisc = await answerGlyph.evaluate(readKaiDisc);
+    assert.ok(idleDisc.visible && idleDisc.centered && idleDisc.inside, 'The standby disc must enclose 「解」');
+    assert.ok(Math.abs(idleDisc.x - width / 2) < 1 && Math.abs(idleDisc.y - height / 2) < 1);
+    assert.equal(await answerGlyph.evaluate(el => el.getAnimations({ subtree: true }).length), 0);
     await page.evaluate(() => {
       const stage = document.getElementById('stage');
       new MutationObserver(() => {
@@ -101,7 +123,8 @@ async function checkViewport(browser, width, height) {
     const cues = [];
     for (const caption of captions) {
       const element = page.locator('#subtitle');
-      const shown = caption ? element.getByText(caption, { exact: true }) : answerGlyph;
+      const shown = caption ? element.getByText(caption, { exact: true }) :
+        page.locator('body[data-state=speaking][data-cue=kai] #answer-glyph');
       await shown.waitFor({ timeout: 16000 });
       const cue = await element.evaluate(el => {
         const boundary = el.getBoundingClientRect();
@@ -147,7 +170,8 @@ async function checkViewport(browser, width, height) {
         assert.ok(cue.glyphFits, '解 should fit in the viewport without covering the caption');
         assert.ok(Math.abs(cue.glyphCenterOffset.x) <= 2 && Math.abs(cue.glyphCenterOffset.y) <= 2,
           '解 should be centered in the viewport: ' + JSON.stringify(cue.glyphCenterOffset));
-        assert.ok(!cue.marker.visible && !cue.sceneVisible, 'The brackets and kanji must open the answer on their own');
+        assert.deepEqual(await answerGlyph.evaluate(readKaiDisc), idleDisc, 'The opener must use the same disc as standby');
+        assert.ok(!cue.marker.visible && !cue.sceneVisible, 'The explanation emblem and visuals must wait for the narration');
         const quotes = await answerGlyph.locator('.kai-quote').evaluateAll(nodes => nodes.map(node => {
           const effect = node.getAnimations()[0]?.effect;
           const frames = effect?.getKeyframes();
@@ -165,7 +189,7 @@ async function checkViewport(browser, width, height) {
     }
     await page.waitForFunction(() => document.body.dataset.view === 'idle' &&
       !document.getElementById('subtitle').textContent, undefined, { timeout: 15000 });
-    assert.equal(await answerGlyph.isVisible(), false, '解 should be hidden after playback');
+    assert.deepEqual(await answerGlyph.evaluate(readKaiDisc), idleDisc, 'The standby disc should return after playback');
     const { peaks, sources, sceneChanges, gapFrames, voicePeak, openingSamples, eclipseShots } = await page.evaluate(() => window.playbackQA);
     assert.deepEqual(eclipseShots, [{ shot: 'alignment', caption: captions[1] }, { shot: 'shadow', caption: captions[1] },
       { shot: 'observation', caption: captions[2] }], 'Eclipse views should follow the narrated change of perspective');
@@ -210,7 +234,7 @@ async function checkMissingConclusion(browser) {
     const backup = page.waitForResponse(response => new URL(response.url()).pathname === '/assets/eclipse.mp3');
     await page.locator('#input').press('Enter');
     assert.equal((await backup).status(), 200);
-    const opening = page.locator('#answer-glyph');
+    const opening = page.locator('body[data-state=speaking][data-cue=kai] #answer-glyph');
     await opening.waitFor();
     assert.equal(await page.locator('#subtitle').textContent(), '');
     assert.equal(await opening.evaluate(el => el.getAnimations({subtree: true}).length), 0);

@@ -468,10 +468,9 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
       turn.context = ctx;
       const ready = unlock();
       const audioSignal = turn.controller.signal;
-      // The local CPU renders two clauses at a time, each with a 30-second
-      // deadline. Later clauses may still be queued when the first pair finish.
-      const batches = Math.max(1, Math.ceil((cues.length - 1) / 2));
-      const speechTimeout = localJapaneseSpeech ? 30000 * batches + 2000 : SPEECH_AUDIO_TIMEOUT;
+      // The local engine gives each queued request three minutes including
+      // the model's cold start. Allow the browser time to decode the last WAV.
+      const speechTimeout = localJapaneseSpeech ? 195_000 : SPEECH_AUDIO_TIMEOUT;
       let prepared = cacheForReplay && signal && replayPlans.get(signal);
       if (!prepared || prepared.context !== ctx || prepared.cues !== cues) {
         const plan = await waitForPlan(loadPlan(ctx, audioSignal, cues, audioUrl, timings, markerEnd), audioSignal,
