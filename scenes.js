@@ -85,8 +85,7 @@ export function buildEclipse(root, compact = false) {
   const sunR = 65, moonR = 28, earthR = 46;
   element(earthClip, 'circle', { cx: earthX, cy: y, r: earthR });
 
-  const sideCamera = element(root, 'g');
-  const side = element(sideCamera, 'g', { 'data-plate': 'orbital-alignment' });
+  const side = element(root, 'g', { 'data-plate': 'orbital-alignment' });
   // Use the long axis of a phone for the light path. The ray construction and
   // lunar motion share this transform; the labels are kept upright below.
   if (compact) side.setAttribute('transform', 'matrix(0 .91 -.91 0 318 -18)');
@@ -124,6 +123,22 @@ export function buildEclipse(root, compact = false) {
       label(leader, 0, r + 39, text, 22);
     }
   }
+
+  // Look down on the illuminated hemisphere: the core and the wider partial
+  // shadow cross actual surface texture, distinct from the side-on ray diagram.
+  const footprint = element(root, 'g', { 'data-plate': 'earth-shadow' });
+  const globe = element(footprint, 'g', { transform: compact ? 'translate(200 293)' : 'translate(360 175)' });
+  const globeClip = element(defs, 'clipPath', { id: id + '-globe' });
+  element(globeClip, 'circle', { r: 114 });
+  useBody(globe, id + '-earth', 0, 0, 114);
+  const atmosphere = gradient(defs, 'radialGradient', id + '-atmosphere', {},
+    [[0, '#8ab2d3', 0], [.95, '#8ab2d3', 0], [1, '#a0c8e2', .52]]);
+  element(globe, 'circle', { r: 114, fill: atmosphere });
+  const footprintClip = element(globe, 'g', { 'clip-path': 'url(#' + id + '-globe)' });
+  const discShadow = gradient(defs, 'radialGradient', id + '-disc-shadow', {},
+    [[0, '#141524', .98], [.12, '#12131d', .94], [.35, '#111320', .75], [.7, '#181a2a', .40], [1, '#181c30', 0]]);
+  const shadowSpot = element(footprintClip, 'ellipse', { rx: 55, ry: 42, fill: discShadow, 'data-part': 'moving-shadow' });
+  label(footprint, compact ? 200 : 360, compact ? 460 : 326, '지구에 드리운 달의 그림자', compact ? 19 : 16);
 
   const view = element(root, 'g', { 'data-plate': 'observed-eclipse' });
   const optics = element(view, 'g');
@@ -199,21 +214,21 @@ export function buildEclipse(root, compact = false) {
     // Each half follows one spoken clause, including the shorter backup recording.
     const p = progress(position);
     const observing = Number.isInteger(cue) ? cue >= 1 : p >= .5;
-    const shot = observing ? 'observation' : (reducedMotion || p < .30) ? 'alignment' : 'shadow';
+    const shot = observing ? 'observation' : p < .27 ? 'alignment' : 'shadow';
     if (root.dataset.eclipseShot !== shot) {
       root.dataset.eclipseShot = shot;
-      sideCamera.setAttribute('display', observing ? 'none' : 'inline');
+      side.setAttribute('display', shot === 'alignment' ? 'inline' : 'none');
+      footprint.setAttribute('display', shot === 'shadow' ? 'inline' : 'none');
       view.setAttribute('display', observing ? 'inline' : 'none');
-      if (shot === 'shadow') {
-        // Keep the Moon, shadow cone and near side of Earth in the same frame.
-        sideCamera.setAttribute('transform', compact
-          ? 'translate(200 310) scale(1.34) translate(-158 -430)'
-          : 'translate(360 180) scale(1.42) translate(-503 -188)');
-      } else sideCamera.removeAttribute('transform');
     }
-    if (!observing) {
-      const my = reducedMotion ? y : y - (1 - ease(.01, .43, p)) * 81;
+    if (shot === 'alignment') {
+      const my = reducedMotion ? y : y - (1 - ease(0, .24, p)) * 81;
       drawAlignment(my);
+      return;
+    }
+    if (shot === 'shadow') {
+      const t = reducedMotion ? .55 : ease(.27, .49, p);
+      shadowSpot.setAttribute('transform', 'translate(' + (-40 + 75 * t) + ' ' + (12 - 29 * t) + ') rotate(-16)');
       return;
     }
     drawObservation(reducedMotion ? .60 : (p - .5) * 2);
@@ -287,14 +302,12 @@ export function buildBalance(root, labels = [], compact = false) {
     const value = Array.isArray(labels) && typeof labels[i] === 'string' && labels[i].trim();
     return value || fallback;
   });
-  const captions = element(root, 'g');
+  const scale = element(root, 'g', { 'data-plate': 'balance-scale' });
+  const captions = element(scale, 'g');
   values.forEach((value, i) => fitMassLabel(captions, cx + (i ? arm : -arm), value, compact));
   const equals = path(captions, 'M-12 -4h24 M-12 4h24', { stroke: '#ebdcc0',
     transform: 'translate(' + cx + ' ' + (compact ? 80 : 62) + ')', 'stroke-width': 2.1 });
-  const activeLines = [-1, 1].map(sign => path(captions, 'M' + (cx + sign * arm - 24) + ' ' + (compact ? 106 : 90) + 'h48',
-    { stroke: '#dcc59d', 'stroke-width': 1.4 }));
-
-  const frame = element(root, 'g', { transform: 'translate(' + cx + ' ' + cy + ')' });
+  const frame = element(scale, 'g', { transform: 'translate(' + cx + ' ' + cy + ')' });
   // A fixed zero mark and moving index make balance legible even before
   // the equality sign appears. Only the beam and index rotate together.
   const dial = element(frame, 'g', { fill: 'none', stroke: '#a5b5b8' });
@@ -321,7 +334,7 @@ export function buildBalance(root, labels = [], compact = false) {
     }
   }
   const pans = [-1, 1].map(sign => {
-    const pan = element(root, 'g', { 'data-part': 'pan' });
+    const pan = element(scale, 'g', { 'data-part': 'pan' });
     const radius = compact ? 43 : 56;
     path(pan, 'M' + -radius + ' 85L0 1 ' + radius + ' 85', { stroke: '#b8babc', 'stroke-width': 1.15 });
     path(pan, 'M0 5 4 82', { stroke: '#8e9899', 'stroke-width': .7, opacity: .64 });
@@ -337,12 +350,55 @@ export function buildBalance(root, labels = [], compact = false) {
     path(weight, 'M0 12l5 7-5 7-5-7Z', { stroke: '#617074', 'stroke-width': .95 });
     return { sign, pan, weight, highlight };
   });
-  element(root, 'circle', { cx, cy, r: 5.6, fill: '#161616', stroke: silver, 'stroke-width': 1.2 });
-  element(root, 'circle', { cx, cy, r: 1.7, fill: '#eee' });
-  prism(root, defs, id + '-glint', cx, cy, 5.9);
+  element(scale, 'circle', { cx, cy, r: 5.6, fill: '#161616', stroke: silver, 'stroke-width': 1.2 });
+  element(scale, 'circle', { cx, cy, r: 1.7, fill: '#eee' });
+  prism(scale, defs, id + '-glint', cx, cy, 5.9);
 
-  function draw(position, reducedMotion) {
-    const t = progress(position) * 6.117;
+  const specimenId = id + '-specimen';
+  const specimen = element(defs, 'g', { id: specimenId });
+  element(specimen, 'ellipse', { cy: 2, rx: 5, ry: 7, fill: 'none', stroke: '#d3cec1', 'stroke-width': 2 });
+  path(specimen, weightProfile, { fill: steel, stroke: '#cfc9b5', 'stroke-width': 1 });
+  path(specimen, 'M-12 30L-7 10M-17 32Q0 36 18 32', { stroke: '#e4dfd3', 'stroke-width': 1.1 });
+  const grams = element(root, 'g', { 'data-plate': 'gram-weights', transform: 'translate(' + cx + ' ' + cy + ')' });
+  const smallWeights = Array.from({ length: 10 }, (_, i) => {
+    const x = ((i % 5) - 2) * (compact ? 56 : 68);
+    const y = Math.floor(i / 5) * 56 - 72;
+    return element(grams, 'use', { href: '#' + specimenId, x, y });
+  });
+  label(grams, 0, 90, '100 g × 10', compact ? 36 : 44, 'Georgia,serif');
+  const kilogram = element(root, 'g', { 'data-plate': 'kilogram-scale', transform: 'translate(' + cx + ' ' + cy + ')' });
+  path(kilogram, 'M-105 19H105L94 35H-94ZM-88 37H88L110 96H-110Z', { fill: panSteel, stroke: '#aaa996' });
+  element(kilogram, 'rect', { x: -58, y: 49, width: 116, height: 36, rx: 4, fill: '#242f2f', stroke: '#bbb5a3' });
+  const readout = label(kilogram, 0, 76, '1.000 kg', 24, 'monospace');
+  readout.setAttribute('fill', '#bbdfc1');
+  const standard = element(kilogram, 'use', { href: '#' + specimenId, 'data-part': 'kilogram' });
+
+  function draw(position, reducedMotion, cue) {
+    const p = progress(position);
+    const result = Number.isInteger(cue) ? cue >= 1 : p >= .5;
+    const shot = result ? (p < .74 ? 'grams' : 'kilogram') : 'scale';
+    if (root.dataset.balanceShot !== shot) {
+      root.dataset.balanceShot = shot;
+      scale.setAttribute('display', shot === 'scale' ? 'inline' : 'none');
+      grams.setAttribute('display', shot === 'grams' ? 'inline' : 'none');
+      kilogram.setAttribute('display', shot === 'kilogram' ? 'inline' : 'none');
+    }
+    if (shot === 'grams') {
+      const t = progress((p - .5) / .21);
+      smallWeights.forEach((item, i) => {
+        const settled = reducedMotion ? 1 : ease(i * .054, i * .054 + .34, t);
+        item.setAttribute('transform', 'translate(0 ' + (-12 * (1 - settled)) + ')');
+        item.setAttribute('opacity', .30 + .70 * settled);
+      });
+      return;
+    }
+    if (shot === 'kilogram') {
+      const landed = reducedMotion ? 1 : ease(.74, .82, p);
+      standard.setAttribute('transform', 'translate(0 ' + (-59 - 17 * (1 - landed)) + ') scale(2)');
+      readout.setAttribute('opacity', .26 + .74 * landed);
+      return;
+    }
+    const t = p * 6.4;
     // A small transient as each weight lands, then the same angle on both pans.
     const swing = t - .97;
     const angle = reducedMotion || swing < 0 || swing >= 1.63 ? 0
@@ -361,11 +417,6 @@ export function buildBalance(root, labels = [], compact = false) {
       highlight.setAttribute('transform', 'translate(' + lightX + ' 0) skewX(-12)');
     }
     equals.setAttribute('opacity', reducedMotion ? 1 : ease(1.63, 2.15, t));
-    // 千グラムは … 一キログラムに … points at the first and second units in speech order.
-    for (const [i, start, end] of [[1, 2.757, 3.648], [0, 3.648, 4.638]]) {
-      const alpha = reducedMotion ? 0 : ease(start, start + .13, t) * (1 - ease(end - .04, end + .11, t));
-      activeLines[i].setAttribute('opacity', alpha);
-    }
   }
   draw(0, false);
   return draw;

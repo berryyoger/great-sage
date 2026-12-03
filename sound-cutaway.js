@@ -199,6 +199,22 @@ export function buildSoundCutaway(root, compact = false, shots) {
       drum.setAttribute('transform','translate('+(2.3*Math.sin(TAU*(cycles-.375))).toFixed(2)+' 0)');
     };
   }
+  const distinctViews = new Set(plan).size;
+  const needsStudies = distinctViews < 3;
+  let study, samples, trace, point, title;
+  if (needsStudies) {
+    study = group(root, { transform:'translate('+width/2+' '+cy+')', 'data-acoustic-study':'' });
+    const half = compact ? 142 : 230;
+    path(study,'M'+-half+' 0H'+half,'none',{stroke:'#7d9099','stroke-width':1});
+    path(study,'M'+-half+' -80v160','none',{stroke:'#7d9099','stroke-width':1});
+    samples = Array.from({length:29}, (_,i) => {
+      const x = (i/28*2-1)*half;
+      return { x, mark:circle(study,x,0,compact?3:4,'#ebce93') };
+    });
+    trace = path(study,'','none',{stroke:'#aacbd1','stroke-width':2.4});
+    point = circle(study,0,0,5,'#e2c297');
+    title = make(study,'text',{x:0,y:111,'text-anchor':'middle',fill:'#d9ddde','font-size':compact?17:19});
+  }
   return (progress = 0, reduced = false, bodyCue) => {
     const time = clamp(Number.isFinite(progress) ? progress : 0) * plan.length;
     const cue = Number.isInteger(bodyCue) && bodyCue >= 0 && bodyCue < plan.length ? bodyCue : Math.min(plan.length-1,Math.floor(time));
@@ -207,11 +223,44 @@ export function buildSoundCutaway(root, compact = false, shots) {
     const mix = reduced || prev === active ? 1 : ease(fraction/.15);
     const cycles = reduced ? .19 : time * 1.75;
     root.setAttribute('data-sound-shot',active);
+    const material = distinctViews===1 ? Math.min(2,Math.floor(clamp(progress)*3)) :
+      distinctViews===2 && cue===0 && fraction>=.55 ? 2 : 0;
+    root.setAttribute('data-sound-material',material===1?'displacement':material===2?'motion-trace':active);
+    study?.setAttribute('display',material ? 'inline' : 'none');
     for (const [name,layer] of Object.entries(layers)) {
-      const opacity = name === active ? mix : name === prev ? 1-mix : 0;
+      const opacity = material ? 0 : name === active ? mix : name === prev ? 1-mix : 0;
       layer.setAttribute('opacity',String(opacity));
       layer.setAttribute('visibility',opacity > 0 ? 'visible' : 'hidden');
       if (opacity > 0) paint[name](cycles);
     }
+    if (!material) return;
+    const air = active === 'medium', moving = active === 'ear' ? '고막' : '진동판';
+    const half = samples.at(-1).x;
+    const value = (x, phase) => Math.sin(TAU*(x/half - phase)) * 56;
+    let d='';
+    if (material === 1) {
+      title.textContent = air ? '공기 입자의 압축과 팽창' : moving+'의 왕복 운동';
+      for (const [i,{x,mark}] of samples.entries()) {
+        const visible = air || (i>8 && i<20);
+        mark.setAttribute('display', visible ? 'inline' : 'none');
+        if (air) mark.setAttribute('cx',x+.075*half*Math.sin(TAU*(x/half-cycles)));
+        else {
+          mark.setAttribute('cx', .16*half*Math.sin(TAU*cycles)*Math.sin(Math.PI*(i-8)/12));
+          mark.setAttribute('cy',(i-14)*11);
+        }
+      }
+      trace.setAttribute('d',''); point.setAttribute('visibility','hidden');
+      return;
+    }
+    for (const {mark} of samples) mark.setAttribute('display','none');
+    // A time series at one fixed observation point complements the spatial diagram.
+    title.textContent = air ? '한 지점의 압력 변화' : '시간에 따른 '+moving+'의 변위';
+    for (let i=0;i<=96;i++) {
+      const x=(i/48-1)*half;
+      d+=(i?'L':'M')+x.toFixed(2)+' '+value(x,cycles).toFixed(2);
+    }
+    trace.setAttribute('d',d);
+    point.setAttribute('visibility','visible');
+    point.setAttribute('cy',value(0,cycles));
   };
 }

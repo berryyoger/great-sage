@@ -1,6 +1,8 @@
 import { createWakeListener } from './voice.js';
 import { mountOrb } from './orb.js';
-import { mountStage, narrationCut } from './stage.js';
+import { mountStage } from './stage.js';
+import { asMaterialScene } from './material-scene.js';
+import { planMaterials, timeMaterials } from './storyboard.js';
 import { matchPreset, matchModelView } from './presets.js';
 import { createPlayer } from './playback.js';
 import { createDeviceVoice } from './device-voice.js';
@@ -84,16 +86,14 @@ function render() {
   micButton.title = micLabel;
   micButton.setAttribute('aria-pressed', String(Boolean(recordState || directQuestion)));
   textButton.setAttribute('aria-expanded', String(!form.hidden));
-  const imageReady = Boolean(turn?.plate || turn?.insertPlate);
-  const illustrated = turn?.imagePending || imageReady;
+  const illustrated = Boolean(turn?.materials?.length);
   document.body.toggleAttribute('data-illustrated-answer', illustrated);
   replayButton.hidden = state !== 'complete' || !illustrated;
-  replayButton.disabled = !imageReady;
-  const replayLabel = imageReady ? '다시 재생' : '그림 준비 중…';
-  text('replay-label', replayLabel);
-  replayButton.setAttribute('aria-label', imageReady ? '그림과 함께 답변 다시 재생' : replayLabel);
+  replayButton.disabled = !illustrated;
+  text('replay-label', '다시 재생');
+  replayButton.setAttribute('aria-label', '그림과 함께 답변 다시 재생');
   orb.setState(state);
-  text('phase-announcement', state === 'complete' && imageReady
+  text('phase-announcement', state === 'complete' && illustrated
     ? '응답을 마쳤습니다. 그림과 함께 답변을 다시 재생할 수 있습니다.' : announcements[state] || '');
 }
 function setPhase(next) {
@@ -122,8 +122,9 @@ function resetTurn() {
   const previous = turn;
   turn = null;
   previous?.controller.abort();
-  if (previous?.plate) URL.revokeObjectURL(previous.plate.url);
-  if (previous?.insertPlate) URL.revokeObjectURL(previous.insertPlate.url);
+  for (const material of previous?.materials || []) {
+    if (material.image) URL.revokeObjectURL(material.image.url);
+  }
   player.stop();
   deviceVoice.stop();
   heard();
@@ -142,13 +143,12 @@ function scheduleReturn(completed) {
   if (completed.imagePending || document.activeElement === replayButton) return;
   returnTimer = setTimeout(() => {
     if (turn === completed && phase === 'complete') leaveAnswer();
-  }, completed.plate || completed.insertPlate ? 15000 : 1700);
+  }, completed.materials?.length ? 15000 : 1700);
 }
 function showFinalImage(current) {
   const { scene } = current.report;
-  const last = (scene.shots?.length || 0) - 1;
-  const plate = current.insertPlate?.cue === last ? current.insertPlate : current.plate;
-  if (plate) stage.show(scene, 1, 1, last, plate);
+  const last = current.materials?.at(-1);
+  if (last) stage.show(scene, 1, 1, last.cue, { ...last, ...last.image }, 1);
 }
 function complete() {
   if (!turn?.report) return;
@@ -227,15 +227,6 @@ function closeInput(focusSage = true, clearDraft = true) {
   render();
   if (focusSage) sage.focus({ preventScroll: true });
 }
-function pictureForCue(current, bodyCue) {
-  const action = current.report.scene.shots?.[bodyCue]?.action;
-  const sectionCue = current.plate?.section?.cue;
-  if (action === 'cutaway' && bodyCue === sectionCue) return current.plate;
-  if (action !== 'reveal' && action !== 'detail') return undefined;
-  if (current.insertPlate?.cue === bodyCue) return current.insertPlate;
-  return sectionCue === undefined || bodyCue > sectionCue ? current.plate : undefined;
-}
-
 function paintCue(index, progress, withinCue, caption, timing) {
   // The playback clock reaches cue zero at speech onset. Keep the preparation
   // shot visible through decoding and the opening silence.
@@ -248,19 +239,17 @@ function paintCue(index, progress, withinCue, caption, timing) {
     document.body.dataset.view = 'answer';
     setPhase('speaking');
   }
+  const bodyCue = index - turn.bodyOffset;
   if (index !== lastCue) {
     lastCue = index;
-    const bodyCue = index - 1;
-    turn.cuePlate = pictureForCue(turn, bodyCue);
-    turn.cutPassed = false;
-    if (index > 0) {
+    turn.cueMaterials = timeMaterials(turn.materials || [], bodyCue, timing);
+    if (bodyCue >= 0) {
       const { scene, localJapaneseSpeech } = turn.report;
       lastModelReport = scene?.type === 'model3d'
-        ? { scene, localJapaneseSpeech, view: scene.shots[index - 1]?.view }
+        ? { scene, localJapaneseSpeech, view: scene.shots[bodyCue]?.view }
         : null;
     }
     const cue = turn.report.cues[index];
-    turn.cutAt = index > 0 ? narrationCut(cue, timing) : null;
     const intro = index === 0 && openingMarker(cue?.ja);
     document.body.dataset.cue = intro === kaiMarker ? 'kai' : intro ? 'intro' : 'body';
     const dialogue = index > 0 && (turn.report.kind === 'clarify' || turn.report.cues[0].ja === '了。');
@@ -269,22 +258,15 @@ function paintCue(index, progress, withinCue, caption, timing) {
   }
   captions.paint(withinCue);
   if (document.body.dataset.cue === 'kai') return;
-  if (!turn.cutPassed && Number.isFinite(turn.cutAt) && withinCue >= turn.cutAt) {
-    turn.cutPassed = true;
-    // A late illustration can join at the edit in a long clause. Never
-    // interrupt the motion of a fall, a cutaway or another physical action.
-    const action = turn.report.scene.shots?.[index - 1]?.action;
-    if ((action === 'reveal' || action === 'detail') && !reducedMotion.matches) {
-      const overview = turn.plate;
-      const canShowContext = turn.cuePlate?.kind === 'insert' && overview &&
-        index < turn.report.cues.length - 1 && (overview.section?.cue ?? -1) < index - 1;
-      turn.cuePlate = canShowContext ? overview : pictureForCue(turn, index - 1);
-    }
+  const segment = turn.cueMaterials.findLast(entry => withinCue >= entry.start);
+  if (segment && turn.activeMaterial?.index !== segment.material.index) {
+    // Bind once at the cut; a late file may join on replay without interrupting this shot.
+    turn.activeMaterial = { ...segment.material, ...segment.material.image };
   }
-  // General-answer motion follows the spoken body cues after the opening marker.
-  const bodyCues = Math.max(1, turn.report.cues.length - 1);
-  const bodyProgress = index === 0 ? 0 : Math.max(0, (index - 1 + withinCue) / bodyCues);
-  stage.show(turn.report.scene, progress, bodyProgress, index - 1, turn.cuePlate, turn.cutAt);
+  const materialProgress = segment && (withinCue - segment.start) / (segment.end - segment.start);
+  const bodyCues = Math.max(1, turn.report.cues.length - turn.bodyOffset);
+  const bodyProgress = bodyCue < 0 ? 0 : (bodyCue + withinCue) / bodyCues;
+  stage.show(turn.report.scene, progress, bodyProgress, bodyCue, segment && turn.activeMaterial, materialProgress);
 }
 
 const player = createPlayer({
@@ -309,7 +291,7 @@ const player = createPlayer({
     document.body.dataset.cue = 'body';
     document.body.dataset.view = 'answer';
     notice(message);
-    stage.show(current.report.scene, 1, 1, undefined, current.plate);
+    stage.show(current.report.scene, 1, 1);
     complete();
   },
 });
@@ -332,19 +314,23 @@ function playReport(current, mode = current.useDeviceVoice ? 'device' : 'service
   player.stop();
   deviceVoice.stop();
   current.voiceMode = mode;
+  current.activeMaterial = undefined;
   lastCue = -1;
   idle();
   captions.set('');
   setPhase('preparing');
   const { cues, audioUrl, timings, duration, markerEnd, localJapaneseSpeech } = current.report;
   if (mode === 'device') {
-    deviceVoice.play({cues,signal:current.controller.signal});
+    Promise.resolve(current.visualsReady).then(() => {
+      if (turn === current && current.voiceMode === mode) deviceVoice.play({cues,signal:current.controller.signal});
+    });
     return;
   }
   // Keep a short pause between accepting a question and starting the reply.
   const notBefore = reducedMotion.matches ? 0 : current.acceptedAt + 330;
   void player.play({ cues, audioUrl, timings, duration, markerEnd, localJapaneseSpeech, notBefore,
-    cacheForReplay: Boolean(current.imagePending || current.plate || current.insertPlate), muted: mode === 'captions', signal: current.controller.signal });
+    cacheForReplay: Boolean(current.materials?.length), visualsReady: current.visualsReady,
+    muted: mode === 'captions', signal: current.controller.signal });
 }
 
 function requestedSection(question, scene) {
@@ -357,19 +343,6 @@ function requestedSection(question, scene) {
   if (cue < 0) return undefined;
   const { subject, other } = scene.shots[cue];
   return { cue, subject, shell: scene.subjects[subject].name, interior: scene.subjects[other].name };
-}
-
-function supportingShot(scene, narration, section) {
-  if (scene.subjects.length < 2) return;
-  const first = scene.shots[0];
-  const cue = scene.shots.findIndex((shot, index) => {
-    if (index === 0 || !narration[index] || narration[index] === narration[0]) return false;
-    if (shot.action !== 'detail' && shot.action !== 'reveal') return false;
-    const newSubject = scene.subjects[shot.subject]?.name !== scene.subjects[first.subject]?.name;
-    const openedInterior = section && index > section.cue && shot.subject === scene.shots[section.cue].other;
-    return newSubject || (shot.action === 'detail' && openedInterior);
-  });
-  if (cue >= 0) return { cue, subject: scene.shots[cue].subject };
 }
 
 async function fetchScenePlate(brief, signal) {
@@ -392,37 +365,46 @@ async function fetchScenePlate(brief, signal) {
   }
 }
 
-async function prepareSceneImage(current) {
+function prepareMaterials(current) {
   const { question, report } = current;
-  const { scene, headline, cues } = report;
-  if (scene.type !== 'illustration' || !scene.subjects?.length || !scene.shots?.length) return;
-  const narration = (openingMarker(cues[0].ja) ? cues.slice(1) : cues).map(cue => cue.ko);
+  const { headline, cues } = report;
+  const scene = report.scene.type === 'illustration' ? report.scene : asMaterialScene(report.scene);
+  if (!scene) return;
+  const body = cues.slice(current.bodyOffset);
+  const materials = planMaterials(scene, body);
+  if (!materials.length) return;
+  current.materials = materials;
   const section = requestedSection(question, scene);
-  const insert = supportingShot(scene, narration, section);
-  const brief = { question, headline, cues: narration, subjects: scene.subjects.map(subject => subject.name),
+  const brief = { question, headline, cues: body.map(cue => cue.ko), subjects: scene.subjects.map(subject => subject.name),
     layout: scene.subjects.map(({ x, y }) => ({ x, y })), section: section && { shell: section.shell, interior: section.interior },
     orientation: matchMedia('(orientation: portrait)').matches ? 'portrait' : 'landscape' };
   const signal = AbortSignal.any([current.controller.signal, AbortSignal.timeout(125000)]);
-  let remaining = insert ? 2 : 1;
   current.imagePending = true;
-  async function load(detail) {
-    try {
-      const plate = await fetchScenePlate(detail ? { ...brief, insert: detail } : brief, signal);
-      if (!plate) return;
-      if (turn !== current || signal.aborted) { URL.revokeObjectURL(plate.url); return; }
-      if (detail) current.insertPlate = { ...plate, ...detail, kind: 'insert', title: narration[detail.cue] };
-      else current.plate = { ...plate, title: headline, section };
-    } catch {
-      // Each photograph can fail independently; the timed drawing is always available.
-    } finally {
-      current.imagePending = --remaining > 0;
-      if (turn === current) {
-        if (phase === 'complete') { showFinalImage(current); scheduleReturn(current); }
-        render();
+  const queue = materials.values();
+  async function loadShots() {
+    for (const material of queue) {
+      if (signal.aborted) return;
+      const { index, cue, subject, role, action, visual } = material;
+      try {
+        const image = await fetchScenePlate({ ...brief, shot: { index, cue, subject, role, action, visual } }, signal);
+        if (!image) continue;
+        if (turn !== current || signal.aborted) { URL.revokeObjectURL(image.url); return; }
+        material.image = image;
+      } catch {
+        // A failed source keeps its own narrated drawing. Never borrow another sentence's image.
       }
     }
   }
-  await Promise.all(insert ? [load(), load(insert)] : [load()]);
+  // Prepare sound concurrently. A slow provider gets a bounded head start, then
+  // the same storyboard plays with its own vector artwork for missing shots.
+  let timer;
+  const deadline = new Promise(resolve => { timer = setTimeout(resolve, 35000); });
+  const loaded = Promise.all(Array.from({ length: Math.min(3, materials.length) }, loadShots)).finally(() => {
+    clearTimeout(timer);
+    current.imagePending = false;
+    if (turn === current && phase === 'complete') { showFinalImage(current); scheduleReturn(current); }
+  });
+  current.visualsReady = Promise.race([loaded, deadline]);
 }
 
 const clockWords = /^(?:대현자(?:님)?|지금|현재|한국표준시|한국|서울|은|이|여기|시각|시간|몇|시|인지|야|예요|에요|인가요|입니까|알려|말해|줘|줄래|주세요|되었어|됐어|됐나요|[\s?.,!])+$/u;
@@ -469,7 +451,8 @@ async function ask(raw) {
     if (current !== turn) return;
     if (!report?.cues?.length || !report.scene) throw new Error('응답 형식을 읽을 수 없습니다. 다시 시도해 주세요.');
     current.report = report;
-    void prepareSceneImage(current);
+    current.bodyOffset = openingMarker(report.cues[0].ja) ? 1 : 0;
+    prepareMaterials(current);
     history = [...history, { question, answer: report.spoken }].slice(-6);
     save('sessionStorage', sessionKey, history);
     playReport(current);
@@ -554,7 +537,7 @@ function startRecording() {
 }
 recordButton.addEventListener('click', startRecording);
 replayButton.addEventListener('click', () => {
-  if (phase !== 'complete' || !(turn?.plate || turn?.insertPlate)) return;
+  if (phase !== 'complete' || !turn?.materials?.length) return;
   void player.unlock();
   sage.focus({ preventScroll: true });
   playReport(turn, turn.voiceMode);

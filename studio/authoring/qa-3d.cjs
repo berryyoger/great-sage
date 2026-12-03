@@ -231,6 +231,15 @@ async function checkModelFrames(page, reduced) {
       const shell = { name:'파란 외피', parts:[{ shape:'ellipsoid', color:'#266cdf', at:[0,0,0], size:[2.7,2.4,2.5], rotate:[0,0,0] }] };
       const inside = { name:'빨간 내부', parts:[{ shape:'box', color:'#e12d35', at:[0,0,0], size:[.55,.5,.54], rotate:[0,12,0] }] };
       const inspect = objects => frame({ type:'model3d', objects, cueCount:1, shots:[{action:'show',subject:0,other:0}] }, 0, .8);
+      const study = { type:'model3d', objects:[shell], cueCount:1,
+        shots:[{action:'show', subject:0, other:0, axis:'z', view:'front'}] };
+      const samples=[.12,.59,.84].map(t=>{
+        const image=frame(study,0,t);
+        check(host.querySelector('[data-model3d]').dataset.view==='front', 'The requested 3D view changed');
+        return image;
+      });
+      check(different(samples[0],samples[1])>20 && different(samples[1],samples[2])>20 &&
+        different(samples[0],samples[2])>20, 'The same short-answer 3D surface was shown three times');
       check(inspect([inside]).red > 40, 'Missing red control object');
       for (const order of [[inside, shell], [shell, inside]]) {
         const view = inspect(order);

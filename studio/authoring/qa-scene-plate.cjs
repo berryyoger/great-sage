@@ -2,12 +2,11 @@ const assert = require('node:assert/strict');
 const { join } = require('node:path');
 const { apple } = require('./qa-illustrations.cjs');
 
-const bodies = apple.cues.slice(0, 2).map(([ja, ko]) => ({ ja, ko }));
-const report = {
-  kind: 'answer', headline: '도마 위의 사과', spoken: bodies.map(cue => cue.ko).join(' '), details: [],
-  cues: [{ ja: '解。', ko: '해.' }, ...bodies],
-  scene: { ...apple.scene, cueCount: bodies.length, shots: apple.scene.shots.slice(0, bodies.length) },
-};
+function answer(cues, shots) {
+  const bodies = cues.map(([ja, ko]) => ({ ja, ko }));
+  return { kind: 'answer', headline: bodies[0].ko, spoken: bodies.map(cue => cue.ko).join(' '), details: [],
+    cues: [{ ja: '解。', ko: '해.' }, ...bodies], scene: { ...apple.scene, cueCount: bodies.length, shots } };
+}
 
 async function ask(page, question) {
   await page.keyboard.press('/');
@@ -15,182 +14,178 @@ async function ask(page, question) {
   await page.locator('#input').press('Enter');
 }
 
-async function checkCameraCuts(page, reduced) {
-  const result = await page.evaluate(async scene => {
-    const { mountStage, narrationCut } = await import('/stage.js');
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    document.body.append(svg);
-    const stage = mountStage(svg);
-    try {
-      const plate = { width: 1000, height: 700, url: '/assets/moon.png', title: '구도 검사' };
-      const cut = narrationCut({}, { duration: 5, voicedEnd: 4.7, pauses: [.42] });
-      function view(at) {
-        stage.show(scene, at, at / scene.shots.length, 0, plate, cut);
-        return svg.querySelector('[data-illustration]').viewBox.baseVal;
+function observeMaterials() {
+  window.materialSamples = [];
+  const stage = document.querySelector('#stage');
+  const samples = window.materialSamples;
+  function sample() {
+    if (document.body.dataset.state === 'speaking' && document.body.dataset.cue === 'body') {
+      const active = stage.querySelector('[data-material-index]');
+      if (active) {
+        const image = [...stage.querySelectorAll('image[data-scene-image]')]
+          .find(el => el.checkVisibility({ visibilityProperty:true, opacityProperty:true }));
+        const motion = stage.querySelector('[data-material-motion]');
+        const subtitle = document.querySelector('#subtitle');
+        const box = image?.getBoundingClientRect();
+        samples.push({ index: Number(active.dataset.materialIndex), image: image?.getAttribute('href'),
+          caption: subtitle.textContent, role: image?.dataset.imageRole,
+          position: image && [image.getAttribute('x'), image.getAttribute('y'), image.getAttribute('transform'), image.parentNode.getAttribute('viewBox')].join('/'),
+          motion: motion?.outerHTML,
+          captionClear: !box || box.bottom <= subtitle.getBoundingClientRect().top + 2 });
       }
-      const wide = view(.1).width;
-      const before = view(.419).width;
-      const box = view(.43);
-      const after = [box.x, box.y, box.width, box.height];
-      const detail = { action: 'detail', subject: 0, other: 0 };
-      const repeated = { ...scene, cueCount: 3, shots: [scene.shots[0], detail, detail] };
-      const sizes = [1, 2].map(cue => {
-        stage.show(repeated, .5, (cue + .1) / 3, cue, plate);
-        return svg.querySelector('[data-illustration]').viewBox.baseVal.width;
-      });
-      return { cut, wide, before, after, sizes,
-        shortCut: narrationCut({}, { duration: 2, voicedEnd: 1.7, pauses: [.5] }) };
-    } finally { stage.destroy(); svg.remove(); }
-  }, report.scene);
-  assert.equal(result.cut, .42);
-  assert.equal(result.shortCut, null);
-  assert.equal(result.wide, 1000);
-  assert.equal(result.before, 1000);
-  assert.ok(result.sizes[0] < result.wide && result.sizes[1] === result.wide,
-    'The following same-subject clause must re-establish the larger scene');
-  const [left, top, width, height] = result.after;
-  if (reduced) assert.deepEqual(result.after, [0, 0, 1000, 700]);
-  else {
-    assert.ok(width >= 500 && width <= 800, 'The pause should cut to a materially different detail');
-    const { x, y } = report.scene.subjects[0];
-    assert.ok(left <= x * 10 && left + width >= x * 10 && top <= y * 7 && top + height >= y * 7);
-    assert.ok(left >= 0 && top >= 0 && left + width <= 1000 && top + height <= 700);
+    }
+    requestAnimationFrame(sample);
   }
+  requestAnimationFrame(sample);
 }
 
 async function checkScenePlate(browser, address) {
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
-  const requests = [];
-  let answer = report;
-  let speechRequests = 0;
-  let holdImage;
+  const page = await browser.newPage({ viewport: { width:390, height:844 } });
+  const requests = [], errors = [];
+  const audio = join(__dirname, '../../assets/eclipse-condition.mp3');
+  let configured = answer(apple.cues, apple.scene.shots), speechRequests = 0;
+  let held, fail = new Set();
   try {
-    const png = await page.evaluate(() => {
+    const png = await page.evaluate(() => ['#ab3b20', '#276d83', '#3a8e42', '#664aa8', '#dcad51'].map((color, i) => {
       const canvas = document.createElement('canvas');
-      canvas.width = 64;
-      canvas.height = 96;
+      canvas.width = 64; canvas.height = 96;
       const ctx = canvas.getContext('2d');
-      return ['#ab3b20', '#276d83'].map(color => {
-        ctx.fillStyle = color;
-        ctx.fillRect(0, 0, 64, 96);
-        return canvas.toDataURL('image/png').split(',')[1];
-      });
-    });
+      ctx.fillStyle = color; ctx.fillRect(0, 0, 64, 96);
+      ctx.fillStyle = 'white'; ctx.fillRect(3 + i * 7, 3, 12, 12);
+      return canvas.toDataURL('image/png').split(',')[1];
+    }));
+    page.on('pageerror', error => errors.push(error.message));
     await page.route('**/api/status', route => route.fulfill({ json: { configured: true } }));
-    await page.route('**/api/ask', route => route.fulfill({ json: answer }));
+    await page.route('**/api/ask', route => route.fulfill({ json: configured }));
     await page.route('**/api/speak', route => {
       speechRequests++;
-      return route.fulfill({ path: join(__dirname, '../../assets/eclipse-condition.mp3'), contentType: 'audio/mpeg' });
+      return route.fulfill({ path: audio, contentType: 'audio/mpeg' });
     });
     await page.route('**/api/scene-image', async route => {
-      const body = route.request().postDataJSON();
+      const body = route.request().postDataJSON(), index = body.shot.index;
       requests.push(body);
-      if (holdImage) await holdImage.promise;
-      await route.fulfill({ contentType: 'image/png', body: Buffer.from(png[body.insert ? 1 : 0], 'base64') });
+      if (held) await held.promise;
+      if (fail.has(index)) return route.fulfill({ status: 503 });
+      return route.fulfill({ contentType: 'image/png', body: Buffer.from(png[index], 'base64') });
+    });
+    await page.addInitScript(() => {
+      const nativeTimeout = window.setTimeout;
+      window.setTimeout = function (fn, delay, ...args) {
+        return nativeTimeout.call(window, fn, window.qaLateImages && delay === 35000 ? 180 : delay, ...args);
+      };
     });
     await page.goto(address);
-    await checkCameraCuts(page, false);
-    const plate = page.locator('#stage [data-scene-image]');
+    await page.evaluate(observeMaterials);
     const replay = page.locator('#replay-scene');
-    const caption = text => page.locator('#subtitle').getByText(text, { exact: true });
+    const glyph = page.locator('#answer-glyph');
+    const image = page.locator('#stage image[data-scene-image]');
+    async function clear() { await page.evaluate(() => { window.materialSamples.length = 0; }); }
+    async function collect() {
+      await page.waitForFunction(() => document.body.dataset.state === 'complete');
+      return page.evaluate(() => window.materialSamples);
+    }
+    function verify(samples, batch) {
+      const ordered = batch.slice().sort((a, b) => a.shot.index - b.shot.index);
+      assert.equal(ordered.length, Math.max(3, configured.cues.length - 1));
+      assert.deepEqual([...new Set(samples.map(s => s.index))], ordered.map(b => b.shot.index));
+      const sources = new Set();
+      for (const [i, body] of ordered.entries()) {
+        assert.deepEqual(body.cues, configured.cues.slice(1).map(c => c.ko));
+        assert.equal(body.orientation, 'portrait');
+        const frames = samples.filter(s => s.index === i);
+        assert.ok(frames.every(s => s.caption === body.cues[body.shot.cue]), 'A shot appeared under an unrelated subtitle');
+        assert.ok(frames.every(s => s.captionClear), 'The art overlaps its subtitle');
+        if (fail.has(i)) {
+          assert.ok(frames.every(s => !s.image), 'A failed shot reused another photograph');
+        } else {
+          const photos = frames.filter(s => s.image);
+          const source = photos[0]?.image;
+          assert.ok(source?.startsWith('blob:') && !sources.has(source), 'Each shot needs a different decoded image');
+          sources.add(source);
+          assert.equal(new Set(photos.map(s => s.position)).size, 1, 'A photograph drifted under the narration');
+        }
+      }
+      assert.equal(sources.size, ordered.length - fail.size);
+    }
+
     await ask(page, apple.question);
-    await page.locator('#answer-glyph').waitFor();
-    assert.ok(!await plate.isVisible(), 'Opening 解 must precede the illustration');
-    await caption(bodies[0].ko).waitFor();
-    await plate.waitFor();
-    assert.equal(requests[0].orientation, 'portrait');
-    assert.deepEqual(requests[0].subjects, apple.scene.subjects.map(subject => subject.name));
-    assert.deepEqual(requests[0].cues, bodies.map(cue => cue.ko));
-    const size = await plate.evaluate(image => {
-      const box = image.getBoundingClientRect();
-      return { w: box.width, h: box.height, bottom: box.bottom,
-        captionTop: document.getElementById('subtitle').getBoundingClientRect().top };
-    });
-    assert.ok(size.w > 300 && size.h > size.w * 1.4 && size.bottom <= size.captionTop,
-      'Portrait art must use the stage and leave room for the Korean caption');
-
-    await caption(bodies[1].ko).waitFor();
-    const appleProp = page.locator('#stage [data-illustration][data-action="move"] [data-prop="0"]');
-    await appleProp.waitFor();
-    assert.ok(!await plate.isVisible(), 'The still must give way to the narrated movement');
-    const firstPose = await appleProp.getAttribute('transform');
-    await page.waitForFunction(pose => {
-      const prop = document.querySelector('#stage [data-illustration][data-action="move"] [data-prop="0"]');
-      return prop && prop.getAttribute('transform') !== pose;
-    }, firstPose);
-    await replay.waitFor();
-    assert.ok(await replay.isEnabled());
-    const firstSpeechRequests = speechRequests;
-    assert.ok(firstSpeechRequests > 0);
+    await glyph.waitFor();
+    assert.equal(await page.locator('#subtitle').innerText(), '');
+    assert.ok(!await image.isVisible());
+    const first = await collect();
+    verify(first, requests);
+    assert.ok(new Set(first.filter(s => s.index === 0).map(s => s.motion)).size > 2,
+      'The first source should include animation synchronized to its sentence');
+    const initialSources = first.filter(f => f.image).map(f => f.image);
+    const firstAudio = speechRequests;
+    await clear();
     await replay.click();
-    await page.locator('#answer-glyph').waitFor();
-    await caption(bodies[0].ko).waitFor();
-    assert.ok(await plate.isVisible());
-    assert.equal(requests.length, 1, 'Replay should reuse the same image');
-    assert.equal(speechRequests, firstSpeechRequests, 'Replay should use the prepared sound');
+    await glyph.waitFor();
+    const repeated = await collect();
+    assert.equal(requests.length, 3, 'Replay regenerated illustrations');
+    assert.equal(speechRequests, firstAudio, 'Replay synthesized the same speech twice');
+    assert.deepEqual([...new Set(repeated.filter(s => s.image).map(s => s.image))], [...new Set(initialSources)]);
 
-    holdImage = Promise.withResolvers();
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    configured = answer([apple.cues[2]], [apple.scene.shots[2]]);
+    await clear();
+    let start = requests.length;
     await ask(page, apple.question);
-    await replay.waitFor();
-    assert.ok(!await replay.isEnabled(), 'Completed narration can wait for its late image');
-    assert.ok(!await plate.isVisible());
-    holdImage.resolve();
-    await plate.waitFor();
-    assert.ok(await replay.isEnabled());
-    await replay.click();
-    await caption(bodies[0].ko).waitFor();
-    assert.ok(await plate.isVisible(), 'Late art should be present on narrated replay');
-    assert.equal(requests.length, 2);
+    await glyph.waitFor();
+    const single = await collect();
+    verify(single, requests.slice(start));
+    assert.deepEqual(requests.slice(start).map(r => r.shot.role).sort(), ['context', 'mechanism', 'result']);
+    for (const index of [0,1,2]) {
+      assert.equal(new Set(single.filter(frame => frame.index === index).map(frame => frame.motion)).size, 1,
+        'Reduced motion must hold the selected material still');
+    }
 
-    holdImage = Promise.withResolvers();
-    const pending = page.waitForRequest(request => new URL(request.url()).pathname === '/api/scene-image');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    configured = answer(apple.cues.slice(0, 2), apple.scene.shots.slice(0, 2));
+    fail = new Set([1]);
+    await clear();
+    start = requests.length;
+    await ask(page, apple.question);
+    await glyph.waitFor();
+    verify(await collect(), requests.slice(start));
+
+    fail = new Set([0,1,2]);
+    await clear();
+    start = requests.length;
+    await ask(page, apple.question);
+    await glyph.waitFor();
+    verify(await collect(), requests.slice(start));
+
+    fail.clear();
+    await page.evaluate(() => { window.qaLateImages = true; });
+    held = Promise.withResolvers();
+    await clear();
+    start = requests.length;
+    await ask(page, apple.question);
+    await glyph.waitFor();
+    const late = await collect();
+    assert.ok(late.every(s => !s.image), 'Narration should survive a slow image provider');
+    assert.deepEqual([...new Set(late.map(s => s.index))], [0,1,2]);
+    held.resolve();
+    await image.waitFor();
+    await clear();
+    await replay.click();
+    await glyph.waitFor();
+    verify(await collect(), requests.slice(start));
+    assert.equal(requests.length-start, 3, 'Late photographs must be reused on replay');
+
+    held = Promise.withResolvers();
+    const pending = page.waitForRequest(req => new URL(req.url()).pathname === '/api/scene-image');
     await ask(page, apple.question);
     await pending;
     await ask(page, '일식은 왜 일어나?');
-    holdImage.resolve();
-    await caption('달이 태양과 지구 사이에 들어와').waitFor();
+    held.resolve();
+    await page.locator('#subtitle').getByText('달이 태양과 지구 사이에 들어와', {exact:true}).waitFor();
     assert.ok(await page.locator('#stage [data-scene="eclipse"]').isVisible());
-    assert.ok(!await plate.isVisible(), 'A cancelled image must not replace the new scene');
-    assert.equal(requests.length, 3, 'The authored eclipse should use its original artwork');
-
-    const [ja, ko] = apple.cues[2];
-    answer = { ...report, spoken: ko, cues: [report.cues[0], { ja, ko }],
-      scene: { ...apple.scene, cueCount: 1, shots: [apple.scene.shots[2]] } };
-    holdImage = undefined;
-    await ask(page, apple.question);
-    const sectionSelector = 'body[data-state="speaking"] #stage [data-action="cutaway"] image[data-scene-image]';
-    const section = page.locator(sectionSelector);
-    await page.locator(sectionSelector + '[mask]').waitFor();
-    assert.deepEqual(requests.at(-1).section, { shell: '사과', interior: '사과 단면' });
-    const edgeSelector = '#stage linearGradient[id^="section-wipe-"]';
-    const edge = await page.locator(edgeSelector).getAttribute('y1');
-    await page.waitForFunction(({ selector, edge }) => document.querySelector(selector)?.getAttribute('y1') !== edge,
-      { selector: edgeSelector, edge });
-    await page.locator(sectionSelector + ':not([mask])').waitFor();
-
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    await checkCameraCuts(page, true);
-    await ask(page, apple.question);
-    await caption(ko).waitFor();
-    assert.ok(await section.isVisible() && !await section.getAttribute('mask'),
-      'Reduced motion should show the full requested section at the start of its cue');
-
-    answer = { ...report, scene: { ...report.scene, shots: [report.scene.shots[0],
-      { action: 'detail', subject: 1, other: 1 }] } };
-    await ask(page, '도마 위의 사과와 도마의 표면을 보여줘');
-    const master = page.locator('image[data-image-role="overview"]');
-    const insert = page.locator('image[data-image-role="insert"]');
-    await caption(bodies[0].ko).waitFor();
-    await master.waitFor();
-    const masterSource = await master.getAttribute('href');
-    await caption(bodies[1].ko).waitFor();
-    await insert.waitFor();
-    assert.notEqual(await insert.getAttribute('href'), masterSource, 'The second clause needs its own material');
-    assert.equal(await insert.evaluate(el => el.parentElement.getAttribute('viewBox')), '0 0 64 96',
-      'The independently framed insert must not be cropped again');
-    assert.ok(!await master.isVisible(), 'Only the current reference should remain on screen');
+    assert.ok(!await image.isVisible(), 'A late cancelled image replaced the next answer');
+    assert.deepEqual(errors, []);
   } finally {
-    holdImage?.resolve();
+    held?.resolve();
     await page.close();
   }
 }

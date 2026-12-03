@@ -80,11 +80,73 @@ test('a second shot is composed for its clause and cached separately from the ov
   assert.match(prompts[1], /extreme close-up/i);
 });
 
+test('three independent storyboard frames show only the sentence and evidence assigned to them', async t => {
+  const cues = ['지하 깊은 곳에 마그마 방이 있습니다.', '마그마가 화산관을 따라 올라갑니다.', '분화구에서 화산재가 분출됩니다.'];
+  const subjects = ['지하 마그마 방', '화산관', '분화구'];
+  const visuals = ['층상 암석 아래에 고인 마그마.', '암벽 사이에서 상승하는 마그마.', '화구 가장자리 위로 솟은 화산재.'];
+  const input = { ...brief, question: '분출하는 과정을 보여줘.', headline: '화산의 작동', cues, subjects };
+  const shots = ['context', 'mechanism', 'result'].map((role, index) =>
+    ({ index, cue: index, subject: index, role, action: 'detail', visual: visuals[index] }));
+  const prompts = [];
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    prompts.push(JSON.parse(options.body).prompt);
+    return imageResponse();
+  });
+  for (const shot of shots) assert.equal((await request({ ...input, shot })).status, 200);
+  for (const shot of shots) assert.equal((await request({ ...input, shot })).status, 200);
+  assert.equal(prompts.length, 3);
+  for (const [index, prompt] of prompts.entries()) {
+    const { role, action, visual } = shots[index];
+    assert.deepEqual(JSON.parse(prompt.split('\n').at(-1)), {
+      caption: cues[index], subject: subjects[index], role, action, visual,
+    });
+    for (const omitted of [input.question, input.headline, ...cues.filter((_, cue) => cue !== index)]) {
+      assert.ok(!prompt.includes(omitted), 'Unrelated instructions would encourage repeating the same overview');
+    }
+  }
+});
+
+test('a single short cue can request three different pieces of visual evidence', async t => {
+  const prompts = [];
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    prompts.push(JSON.parse(options.body).prompt);
+    return imageResponse();
+  });
+  for (const role of ['context', 'mechanism', 'result']) {
+    assert.equal((await request({ ...brief, shot: { cue: 0, subject: 0, role } })).status, 200);
+  }
+  assert.equal(new Set(prompts.map(prompt => prompt.split('\n')[1])).size, 3);
+});
+
+test('a generated illustration carries its concrete visual directions from the answer into the image brief', async t => {
+  const cues = ['접시 위에는 온전한 사과가 놓여 있습니다.', '칼날이 사과 껍질을 가릅니다.', '절단면에서 씨앗이 보입니다.'];
+  const visuals = ['도마 위에서 붉은 사과 한 알이 옆으로 눕습니다.', '칼끝과 붉은 껍질이 만나는 지점입니다.', '잘린 씨방의 단면에 갈색 씨앗이 있습니다.'];
+  const answer = { kind: 'answer', headline: '사과의 단면', details: [], cues: cues.map(ko => ({ ja: 'リンゴです。', ko })),
+    scene: { type: 'illustration',
+      subjects: ['사과', '사과 단면'].map(name => ({ name, x: 50, y: 50, size: 45, shapes: [{ path: 'M0 0 L50 90 L90 0 Z', fill: '#CC5555' }] })),
+      shots: visuals.map((visual, i) => ({ action: i === 1 ? 'cutaway' : 'detail', subject: i === 2 ? 1 : 0, other: i === 0 ? 0 : 1, visual })) } };
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, 'https://api.openai.com/v1/chat/completions');
+    const schema = JSON.parse(options.body).response_format.json_schema.schema;
+    assert.ok(schema.properties.scene.properties.shots.items.required.includes('visual'));
+    return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(answer) } }] });
+  });
+  const req = new Request('http://localhost/api/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ question: '사과를 반으로 가르면 안에는 무엇이 보여?', history: [] }) });
+  const response = await handleApi(req, env);
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).scene.shots.map(shot => shot.visual), visuals);
+});
+
 test('invalid inputs and absent configuration are handled before generation', async t => {
   const upstream = t.mock.method(globalThis, 'fetch', async () => assert.fail('Unexpected upstream call'));
   for (const invalid of [{ question: 'x'.repeat(2001) }, { cues: [] }, { cues: ['x'.repeat(1801)] },
     { cues: ['x'.repeat(900), 'y'.repeat(900)] }, { subjects: [{}] },
-    { insert: { cue: 12, subject: 0 } }, { cues: ['a', 'b'], insert: { cue: 1, subject: -1 } }]) {
+    { insert: { cue: 12, subject: 0 } }, { cues: ['a', 'b'], insert: { cue: 1, subject: -1 } },
+    { shot: {} }, { shot: { cue: 1, subject: 0, role: 'context' } }, { shot: { cue: 0, subject: -1, role: 'context' } },
+    { shot: { cue: 0, subject: 0, role: 'toString' } }, { shot: { cue: 0, subject: 0, role: 'context', index: 3 } },
+    { shot: { cue: 0, subject: 0, role: 'context', visual: 'x'.repeat(301) } },
+    { shot: { cue: 0, subject: 0, role: 'context' }, insert: { cue: 0, subject: 0 } }]) {
     assert.equal((await request({ ...brief, ...invalid })).status, 400);
   }
   assert.equal((await request(brief, {})).status, 503);

@@ -82,6 +82,8 @@ function observeFrames() {
       const artwork = scene.querySelector('[data-illustration], [data-model3d]')?.dataset.action || scene.dataset.soundShot || scene.dataset.pastryShot;
       window.motionFrames.push({
         caption: subtitle.textContent, cue: Number(cue), action, from: Number(from), to: Number(to),
+        nativeMaterial: scene.dataset.nativeMaterial,
+        evidence: [...scene.querySelectorAll('[data-evidence-index]')].map(el => Number(el.dataset.evidenceIndex)),
         firstEmphasis: emphasis(from), secondEmphasis: emphasis(to),
         hasTracer: Boolean(tracer), tracer: tracer?.getAttribute('transform'), opacity: Number(tracer?.getAttribute('opacity')),
         symbols: [...scene.querySelectorAll('[data-symbol]')].map(el => el.getAttribute('data-symbol')),
@@ -115,6 +117,15 @@ async function exercise(page, example, reduced) {
     }
     return;
   }
+  const native = frames.filter(f => f.nativeMaterial);
+  if (native.length) {
+    assert.equal(new Set(native.map(f=>f.nativeMaterial)).size,3,'Short answer repeated a visual instead of three native compositions');
+    for (const f of native) {
+      if (f.nativeMaterial === 'source') assert.deepEqual(f.evidence,[f.from]);
+      if (f.nativeMaterial === 'destination') assert.deepEqual(f.evidence,[f.to]);
+      if (f.nativeMaterial === 'relationship') assert.deepEqual(f.evidence,[f.from,f.to]);
+    }
+  }
   for (const [i, { action, from, to }] of example.scene.beats.entries()) {
     const clause = frames.filter(frame => frame.caption === example.cues[i][1]);
     assert.ok(clause.length, 'No rendered frames for ' + example.cues[i][1]);
@@ -128,7 +139,8 @@ async function exercise(page, example, reduced) {
     if (action !== 'trace') {
       assert.ok(clause.some(frame => frame.firstEmphasis > 0 && frame.secondEmphasis > 0), 'Expected highlighted subjects');
     } else if (reduced) {
-      assert.ok(clause.every(frame => frame.hasTracer && frame.opacity === 0), 'Moving tracer in reduced-motion playback');
+      const connected = clause.filter(frame => !['source','destination'].includes(frame.nativeMaterial));
+      assert.ok(connected.length && connected.every(frame => frame.hasTracer && frame.opacity === 0), 'Moving tracer in reduced-motion playback');
     } else {
       assert.ok(new Set(clause.filter(frame => frame.opacity > 0).map(frame => frame.tracer)).size > 2,
         'No moving tracer on the requested connection');

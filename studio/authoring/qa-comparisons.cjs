@@ -11,6 +11,14 @@ async function checkComparisonFrames(page) {
       const chart = {type:'quantity',unit:'°C',cueCount:2,shots:[{index:0},{index:2}],entries:[
         {label:'밤',value:-3},{label:'이른 아침',value:0},{label:'한낮',value:7},
       ]};
+      const views = [];
+      for (const progress of [.08,.36,.72]) {
+        stage.show(chart,progress,progress,progress < .5 ? 0 : 1);
+        const chartGroup = svg.querySelector('[data-quantity-view]');
+        views.push(chartGroup.dataset.quantityView);
+        const selected = chartGroup.querySelector('[data-measurement][display="inline"],[data-quantity][display="inline"]');
+        if (!selected) throw Error('Missing visual material for the current measurement');
+      }
       stage.show(chart,1,1,1);
       const bars = [...svg.querySelectorAll('[data-entry] rect')].map(rect=>({
         x:Number(rect.getAttribute('x')), width:Number(rect.getAttribute('width')),
@@ -27,10 +35,11 @@ async function checkComparisonFrames(page) {
         return rect.width > 0 && rect.left >= box.left-1 && rect.right <= box.right+1 &&
           rect.top >= box.top-1 && rect.bottom <= box.bottom+1;
       });
-      return {bars, active, fits, rows:rows.map(row=>[row.textContent,row.getAttribute('opacity')])};
+      return {views, bars, active, fits, rows:rows.map(row=>[row.textContent,row.getAttribute('opacity')])};
     } finally {stage.destroy();svg.remove();}
   });
   const [negative, zero, positive] = result.bars;
+  assert.deepEqual(result.views,['reading','scale','comparison']);
   assert.equal(result.active,2);
   assert.equal(zero.width,0);
   assert.equal(zero.x,positive.x);

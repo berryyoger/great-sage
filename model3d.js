@@ -364,7 +364,7 @@ function sectionRim(group, cut, buffer, depth) {
   }
 }
 
-function draw(ctx, buffer, depth, groups, shot, state, plan, progress) {
+function draw(ctx, buffer, depth, groups, shot, state, plan, progress, material, reliefReveal) {
   const {width,height,data}=buffer;
   data.fill(0); depth.fill(0);
   const view=camera(state.yaw,state.pitch);
@@ -387,13 +387,31 @@ function draw(ctx, buffer, depth, groups, shot, state, plan, progress) {
       const light=(.47+.51*key+.24*fill)*emphasis, shine=(spec*34+fill*9)*emphasis;
       const at=j*6;
       v[at]=width*.52+x*iz*plan.focal; v[at+1]=height*.535-y*iz*plan.focal; v[at+2]=iz;
-      for (let k=0;k<3;k++) v[at+3+k]=group.colors[j][k]*light+shine;
+      // A grazing-angle contour describes the outer profile of the real
+      // surface while retaining the named part's original colour.
+      const contour = material === 'profile' ? .26 + .8 * Math.pow(1 - Math.abs(nz), 2) : 1;
+      for (let k=0;k<3;k++) v[at+3+k]=group.colors[j][k]*light*contour+shine;
     }
     const cut=shot.action==='section' && index===shot.subject && progress>0
       ? 1/(nearest+(farthest-nearest)*.54*ease(progress)) : 0;
     for (let i=0;i<group.faces.length;i+=3) raster(v,group.faces[i],group.faces[i+1],group.faces[i+2],width,height,data,depth,cut);
     if (cut) sectionRim(group,cut,buffer,depth);
   });
+  if (material === 'relief') {
+    // Isodepth lines are drawn on the *visible* surface after occlusion. A
+    // recessed bore and a protruding shaft therefore produce different maps.
+    const spacing = plan.distance * .014;
+    const scanEnd = Math.min(height-1, height*(.22 + .78*reliefReveal));
+    for (let y=1; y<scanEnd; y++) for (let x=1; x<width-1; x++) {
+      const i=y*width+x;
+      if (!depth[i]) continue;
+      const band=Math.floor((1/depth[i]-plan.distance)/spacing);
+      const right=depth[i+1], down=depth[i+width];
+      if (right && down && Math.floor((1/right-plan.distance)/spacing)===band &&
+          Math.floor((1/down-plan.distance)/spacing)===band) continue;
+      for (let k=0;k<3;k++) data[4*i+k]=data[4*i+k]*.45+130;
+    }
+  }
   ctx.putImageData(buffer,0,0);
 }
 
@@ -416,13 +434,18 @@ export function buildModel3D(root, scene, compact = false) {
   const groups=prepare(scene.objects), plan=storyboard(scene,groups,canvas.width,canvas.height);
   const buffer=ctx.createImageData(canvas.width,canvas.height), depth=new Float32Array(canvas.width*canvas.height);
   canvas.setAttribute('data-triangles',String(groups.reduce((n,g)=>n+g.faces.length/3,0)));
-  let lastCue=-1,lastStep=-1;
+  const distinctShots=new Set(scene.shots.map(s=>[s.action,s.subject,s.other,s.view,s.axis].join('/'))).size;
+  let lastCue=-1,lastStep=-1,lastMaterial,lastScan;
   return (progress=0,reduced=false,bodyCue) => {
     const time=clamp(Number.isFinite(progress)?progress:0,0,1)*scene.cueCount;
     const cue=clamp(Number.isInteger(bodyCue)?bodyCue:Math.floor(time),0,scene.cueCount-1);
     const shot=scene.shots[cue];
     const step=reduced || shot.action==='show' ? 120 : Math.round(clamp(time-cue,0,1)*120);
-    if (cue===lastCue && step===lastStep) return;
+    const materialTime=time*3/scene.cueCount;
+    const material=distinctShots >= 3 ? 'surface' : ['profile','relief','surface'][Math.min(2,Math.floor(materialTime))];
+    const scan=material === 'relief' && !reduced ? Math.round(clamp((materialTime-1)*1.8,0,1)*20)/20 : 1;
+    if (cue===lastCue && step===lastStep && material===lastMaterial && scan===lastScan) return;
+    frame.setAttribute('data-model-material',material);
     if (cue!==lastCue) {
       frame.setAttribute('data-cue',cue); frame.setAttribute('data-action',shot.action);
       frame.setAttribute('data-subject',shot.subject);
@@ -430,7 +453,7 @@ export function buildModel3D(root, scene, compact = false) {
     }
     const t=step/120;
     const current=plan[cue];
-    draw(ctx,buffer,depth,groups,shot,current.frame(t),current,t);
-    lastCue=cue; lastStep=step;
+    draw(ctx,buffer,depth,groups,shot,current.frame(t),current,t,material,scan);
+    lastCue=cue; lastStep=step; lastMaterial=material; lastScan=scan;
   };
 }

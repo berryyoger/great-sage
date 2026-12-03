@@ -74,22 +74,74 @@ export function buildPastryCutaway(root, compact, shots = ['exterior', 'cut', 'i
     return g;
   });
   const face = add(halves[1],'g',{'data-section':''});
-  add(face,'path',{d:section,fill:crumb,stroke:'#a86f42','stroke-width':3.5});
-  const pores = add(face,'g',{'clip-path':'url(#'+id+'slice)'});
+  const sliceArt = add(defs,'g',{id:id+'face'});
+  add(face,'use',{href:'#'+id+'face'});
+  add(sliceArt,'path',{d:section,fill:crumb,stroke:'#a86f42','stroke-width':3.5});
+  const pores = add(sliceArt,'g',{'clip-path':'url(#'+id+'slice)'});
   for (let i = 0; i < 130; i++) add(pores,'ellipse',{cx:rand()*74-37,cy:rand()*140-70,
     rx:.7+rand()*2,ry:.55+rand()*2.5,fill:i%3?'#b78149':'#fff9de',opacity:.34+rand()*.37});
-  add(face,'path',{d:filling,fill:paste,stroke:'#69333d','stroke-width':1.5});
-  const beans = add(face,'g',{'clip-path':'url(#'+id+'paste)'});
+  add(sliceArt,'path',{d:filling,fill:paste,stroke:'#69333d','stroke-width':1.5});
+  const beans = add(sliceArt,'g',{'clip-path':'url(#'+id+'paste)'});
   for (let i = 0; i < 78; i++) {
     const x=rand()*59-30, y=rand()*112-56, r=1.2+rand()*3.7;
     add(beans,'ellipse',{cx:x,cy:y,rx:r,ry:r*(.35+rand()*.48),transform:'rotate(-27 '+x+' '+y+')',
       fill:i%4?'#542736':'#c7817b',opacity:.27+rand()*.4});
+  }
+  const center = 'translate('+(compact?200:360)+' '+(compact?245:190)+')';
+  const cross = add(root,'g',{transform:center,'data-pastry-detail':'cross-section'});
+  const exhibit = add(cross,'use',{href:'#'+id+'face',transform:'rotate(-78) scale(2)'});
+  const distinct = new Set(shots).size;
+  let texture, ridge, interior, crumbPores;
+  if (distinct<3) {
+    texture=add(root,'g',{transform:center,'data-pastry-detail':'texture'});
+    ridge=add(texture,'g');
+    add(ridge,'path',{d:'M-133 -52 Q-40 -89 123 -54L132 48 Q35 77 -125 55Z',fill:crust,stroke:'#ac733e','stroke-width':3});
+    for(let row=0;row<3;row++) for(let col=0;col<5;col++) {
+      const x=-115+col*46+(row%2)*15, y=-40+row*29;
+      add(ridge,'path',{d:'M'+x+' '+y+'q17 3 26 15q-6 9-21 12',fill:'none',stroke:'#98532f','stroke-width':3});
+    }
+    interior=add(texture,'g');
+    add(interior,'path',{d:'M-129 -21 Q-111 -63 -21 -66 Q91 -70 132 -21 L116 41 Q15 73 -119 39Z',fill:crumb,stroke:'#bb8851','stroke-width':4});
+    add(interior,'path',{d:'M-116 -8 Q-48 -38 -2 -31 Q80 -39 118 -14 L107 17 Q-25 56 -112 23Z',fill:paste});
+    for(let i=0;i<42;i++) {
+      const x=-101+rand()*197, y=-13+rand()*37;
+      add(interior,'ellipse',{cx:x,cy:y,rx:2+rand()*4,ry:1+rand()*2,fill:i%2?'#63343d':'#c28581'});
+    }
+    if (shots.includes('inside')) {
+      crumbPores = add(root,'g',{transform:center,'data-pastry-detail':'crumb'});
+      add(crumbPores,'path',{d:'M-131 -36Q-71 -75 20 -61Q104 -69 134 -37L128 43Q61 75 -44 58Q-110 72 -138 32Z',fill:crumb});
+      for(let i=0;i<47;i++) add(crumbPores,'ellipse',{cx:-114+rand()*227,cy:-41+rand()*78,
+        rx:2+rand()*7,ry:2+rand()*4,fill:i%3?'#c69960':'#fbebc3'});
+      add(crumbPores,'path',{d:'M-132 17Q-113 2 -86 9Q-63 4 -41 18Q-14 15 8 31Q19 46 44 53Q-25 62 -93 55Q-131 57 -132 17Z',fill:paste});
+    }
+  }
+  // A low side elevation shows the shallow molded ridges without revealing
+  // a filling that was never mentioned by an exterior-only answer.
+  const profile=distinct<3 && shots.includes('exterior') ? add(root,'g',{transform:center,'data-pastry-detail':'edge-profile'}) : null;
+  if(profile) {
+    add(profile,'path',{d:'M-147 13Q-134 -10 -110 -13Q-92 -27 -73 -17Q-49 -34 -24 -20Q-3 -37 17 -22Q49 -35 70 -18Q91 -27 107 -10Q138 -9 148 11Q144 23 112 26H-112Q-140 24 -147 13Z',
+      fill:crust,stroke:'#e0ad69','stroke-width':3});
+    add(profile,'path',{d:'M-144 14Q-23 23 146 12',fill:'none',stroke:'#8b542e','stroke-width':3});
   }
   const poses = { exterior:[0,1], cut:[.9,1.05], inside:[1,1.6] };
   return (progress, reduced, bodyCue) => {
     const time = Math.min(1,Math.max(0,progress)) * shots.length;
     const cue = Math.max(0,Math.min(shots.length-1,Number.isInteger(bodyCue)?bodyCue:Math.floor(time)));
     const shot = shots[cue];
+    const slot=distinct===1 ? Math.min(2, Math.floor(progress*3)) : distinct===2 && cue===0 && time-cue>=.55 ? 1 : 0;
+    const material=slot===1?'texture':slot===2?(shot==='exterior'?'edge-profile':shot==='inside'?'crumb':'cross-section'):shot;
+    const faceOn=material==='inside'||material==='cross-section';
+    root.setAttribute('data-pastry-material',material);
+    camera.setAttribute('display',faceOn||slot?'none':'inline');
+    cross.setAttribute('display',faceOn?'inline':'none');
+    texture?.setAttribute('display',material==='texture'?'inline':'none');
+    profile?.setAttribute('display',material==='edge-profile'?'inline':'none');
+    crumbPores?.setAttribute('display',material==='crumb'?'inline':'none');
+    if (material==='texture') {
+      ridge.setAttribute('display',shot==='exterior'?'inline':'none');
+      interior.setAttribute('display',shot==='exterior'?'none':'inline');
+    }
+    if(faceOn) exhibit.setAttribute('transform','rotate('+(-78+(reduced?0:5*(1-ease(time-cue))))+') scale(2)');
     const previous = poses[shots[cue-1]] || poses.exterior, target = poses[shot] || poses.exterior;
     const t = reduced ? 1 : ease((time-cue)*1.5);
     const opened = mix(previous[0],target[0],t);

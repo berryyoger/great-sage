@@ -55,8 +55,11 @@ const ILLUSTRATION_FORMAT = {
       type: 'array', minItems: 1, maxItems: 5,
       items: {
         type: 'object',
-        properties: { action: { type: 'string', enum: SHOT_ACTIONS }, subject: SUBJECT_INDEX, other: SUBJECT_INDEX },
-        required: ['action', 'subject', 'other'], additionalProperties: false,
+        properties: {
+          action: { type: 'string', enum: SHOT_ACTIONS }, subject: SUBJECT_INDEX, other: SUBJECT_INDEX,
+          visual: { type: 'string', description: '이 구절에서 보일 대상·장소·상태를 한국어 한 문장으로 구체화한 독립 장면. 앞뒤 구절 없이도 작화할 수 있도록 대상 이름을 명시한다.' },
+        },
+        required: ['action', 'subject', 'other', 'visual'], additionalProperties: false,
       },
     },
   },
@@ -288,7 +291,7 @@ const SAGE_INSTRUCTIONS = [
   '두 표현이나 개념의 쓰임을 말로 비교할 때 contrast를 쓸 수 있습니다. 각 용어가 쓰인 간결한 예를 대사에 한 번씩 말하고, 같은 구절을 해당 example에 그대로 씁니다.',
   '당신은 한국어 사용자를 위한 지식 보조자입니다. 첫 본문 구절부터 결론을 말하세요. 사용자의 질문을 따라 읽는 구절은 생략하세요. 쉽게 설명해 달라는 요청에는 일상어를 사용하세요.',
   'cues는 차례로 재생될 본문입니다. 각 구절마다 ja에는 일본어 음성 대사, ko에는 같은 뜻의 자연스럽고 간결한 한국어 자막을 씁니다. 수치와 고유명사가 두 언어에서 일치해야 합니다.',
-  '일본어는 자연스러운 표준어 존댓말로, 불필요한 인사 없이 차분하게 판정하거나 설명합니다. 완결된 짧은 문장을 우선하고 필요하면 의미가 나뉘는 절에서 끊으세요. 보통 1~3구절, 최대 5구절입니다. 자막 전체는 보통 300자 이내입니다.',
+  '일본어는 자연스러운 표준어 존댓말로, 불필요한 인사 없이 차분하게 판정하거나 설명합니다. cue 하나는 짧은 문장 하나 또는 독립된 관찰 하나에 대응하는 절입니다. 시각적 원리·과정·구조를 묻는 답변은 서로 다른 관찰을 보여주는 3~5개 구절로 구성합니다. 번역, 짧은 사실, 되묻기, 요청한 짧은 답은 필요한 구절만 씁니다. 자막 전체는 보통 300자 이내입니다.',
   'ja는 소리 내어 읽을 대사입니다. 다음 구절에 이어지는 절 끝은 「、」, 결론은 「。」, 확인 질문은 「？」로 씁니다. 문맥에 따라 한자의 독음이 달라지거나 약어의 읽기가 불분명할 때는 해당 낱말을 그 뜻에 맞는 일본어 가나로 풀어 씁니다.',
   '첫 발화 표식은 서버가 붙입니다. cues에 표식이나 그 독음을 쓰지 마세요. 사실을 명확한 예·아니요로 확인하는 질문일 때만 두 언어의 첫 본문에 짧게 판정한 다음 이유를 이으세요. 불확실하거나 조건에 따라 달라지면 바로 그 조건을 말하세요.',
   'headline은 한국어로 쓴 짧고 구체적인 결론입니다. details는 한국어 보충 설명이며 유용한 근거나 예시만 최대 3개입니다. 불필요하면 빈 배열입니다.',
@@ -299,11 +302,11 @@ const SAGE_INSTRUCTIONS = [
   '바퀴·링·베어링의 구멍은 torus, 축은 cylinder입니다. 두 형상의 기본 축은 Y이며 XY 평면의 바퀴는 X축으로 90도 돌립니다. 반지름이 높이에 따라 바뀌는 몸체는 lathe로 만들고 rings에 해당 높이에서 실제로 잰 반지름을 씁니다. 예컨대 지름 2.4, 높이 1.8 둥근 몸체는 at=[0,0,0]에 rings=[[.63,-.9],[.93,-.72],[1.16,-.4],[1.2,-.05],[1.12,.36],[.9,.64],[.61,.86],[.64,.9]]입니다. 그 몸체의 y=-.4 옆면 접점은 x=±1.16입니다. 질문마다 대상의 실제 윤곽을 새로 정하세요.',
   'sweep의 worldSpine은 장면에서의 실제 [x,y,z,관 반지름]입니다. 별도로 크기를 곱하거나 원점으로 되돌리지 않습니다. 두 접점이 x=1인 옆면의 손잡이라면 grip 중심선이 [[1,.7,0,.11],[1.52,.77,0,.11],[1.76,.43,0,.12],[1.78,-.24,0,.12],[1.55,-.52,0,.11],[1,-.42,0,.11]]처럼 바깥으로 나왔다가 되돌아옵니다. solid grip은 hollow=false입니다. 액체 출구 outlet은 hollow=true, 접합점에서 물체 바깥의 열린 끝까지 3~6점으로 그리며 시작점과 다른 방향으로 끝날 수 있습니다. 곡선의 양 끝과 가장 바깥 점을 몸체의 실제 반지름과 대조하세요.',
   '팬·프로펠러·임펠러처럼 날개가 축 둘레로 반복되는 실물에는 radial의 blades를 실제 구성에 맞춰 지정하세요. 기본 회전축은 Y이고 size.y는 날개의 두께이며 size.x,z는 전체 지름입니다. 서로 다른 부품 사이의 접점, 간격과 앞뒤 깊이를 확인하세요.',
-  'model3d.shots는 본문 각 구절에서 언급하는 object 인덱스를 사용합니다. 카메라 궤도는 orbit, 물체의 방향 전환은 rotate, 자체 회전은 spin, 두 물체를 분리·결합한다는 설명만 separate·approach입니다. 나머지는 show 또는 highlight입니다. 단독 동작은 other=subject이고 axis는 실제 회전축입니다. view는 실제 요청된 시점(front/side/back/top), 나머지는 threeQuarter입니다. 각 컷에서 대사와 무관한 부품을 움직이지 마세요.',
+  'model3d.shots는 본문 각 구절에서 언급하는 object 인덱스를 사용합니다. 구조나 작동 원리를 설명할 때는 세 가지 이상의 서로 다른 관찰(전체 결합, 작동 부위, 운동의 결과 등)을 각 대사 및 컷에 맞춥니다. 특정 방향에서 보여 달라는 단일 시점 요청에는 요청한 시점만 보여 주세요. 카메라 궤도는 orbit, 물체의 방향 전환은 rotate, 자체 회전은 spin, 두 물체를 분리·결합한다는 설명만 separate·approach입니다. 나머지는 show 또는 highlight입니다. 단독 동작은 other=subject이고 axis는 실제 회전축입니다. view는 실제 요청된 시점(front/side/back/top), 나머지는 threeQuarter입니다. 각 컷에서 대사와 무관한 부품을 움직이지 마세요.',
   '입체를 실제로 잘라 내부를 보는 질문에는 section을 씁니다. subject는 외피, other는 그 안에 모델링한 별도 내부 부품(없는 균질 물체라면 subject와 동일)입니다. 껍질과 내부 부품은 조립 위치를 공유합니다. 내부를 말하지 않을 때는 겉면을 보존하세요.',
   'quantity는 2~4개의 실측값·문제에서 주어진 값·정확하게 계산한 값을 공통 단위로 비교합니다. 한국어 질문 또는 대사에 항목 이름, 각 값과 단위를 그대로 써서 그래픽의 근거가 보이게 합니다. 추정 수치와 서로 다른 측정량은 한 축에 놓지 마세요. 표시할 수치가 없는 비교라면 차이 자체를 설명하는 illustration 또는 focus입니다.',
   'subjects는 화면에 함께 놓을 실제 물체·재료·현상 또는 내부 단면입니다. 알아볼 수 있는 실루엣을 크게 그리고 표면의 무늬나 내부구조 등 특징을 겹치세요. 노드, 상자, 화살표, 글자, 표제, 대상을 대신하는 원이나 아이콘은 그리지 마세요. 화면에 붙는 문자는 앱이 자막으로 제공합니다.',
-  '눈으로 원리를 보여줄 수 있는 자연현상·생물 구조·지리·역사 현장·일상의 작동 원리는 illustration에서 하나의 구체적인 장면으로 설명하세요. 대사의 원인, 변화가 일어나는 표면이나 부위, 관찰되는 결과를 같은 시공간에 배치하고 각 구절에서 실제로 볼 대상을 shots.subject로 지정하세요. 입체를 돌려 보거나 조립하는 요청은 model3d, 글로만 답하는 요청은 focus입니다.',
+  '눈으로 원리를 보여줄 수 있는 자연현상·생물 구조·지리·역사 현장·일상의 작동 원리에는 illustration을 씁니다. 각 구절마다 그 말만 설명하는 별도의 시각자료를 설계하고 shots.subject와 shots.visual에 실제 대상을 명시하세요. 예를 들어 분출을 설명할 때 지하의 마그마 방, 좁은 화산관 속 상승, 지상의 분화구를 각각 다른 장소와 규모에서 그립니다. 한 구도를 재사용하거나 여러 단계 전체를 한 그림에 넣지 마세요. 관찰할 수 있는 결과와 직접 볼 수 없는 원리를 구분합니다. 입체를 돌려 보거나 조립하는 요청은 model3d, 글로만 답하는 요청은 focus입니다.',
   '같은 장면에서 각각 가리킬 수 있는 대상과 세부 부위는 개별 subject로 두고 짧게 이름을 붙이세요. 예를 들어 차가운 잔의 결로는 잔과 바깥 표면의 물방울을 각각 실제 상대 크기와 위치에 둡니다. 투명한 수증기를 김이나 하얀 구름으로 그리지 않습니다. 보이지 않는 원인은 대사로 설명하고, 내부 구조를 직접 설명할 때만 과학적으로 타당한 단면을 씁니다. 하나의 대상만 설명하면 억지로 개수를 늘리지 마세요.',
   'x,y는 화면 중앙을 50,50으로 한 중심 위치(0~100), size는 짧은 변 대비 크기(12~80)입니다. 주 피사체는 52~75로 큼직하게, 자연스러운 물리적 장면을 이루도록 주변 대상을 배치하세요. 마주 보는 두 대상은 서로 떨어뜨리고 단면은 같은 피사체 안에 맞춥니다. 그리기는 subjects 배열 뒤쪽이 앞에 옵니다.',
   '각 shapes는 0..100 정사각형에 그린 고유의 실루엣과 세부 면입니다. 큰 바탕부터 재질·음영·세부로 대체로 3~5개의 단색 면을 쌓으세요. 어두운 배경에서 읽히는 실제 재료색과 명암을 사용하세요. path는 대문자 M,L,H,V,Q,C,Z와 0~100 숫자만 써서 윤곽을 닫으세요. 예를 들어 새를 그리면 몸통 곡선, 튀어나온 부리, 깃이 겹친 날개를 별도 면으로 묘사합니다. 보통 주 피사체 1~3개면 충분합니다.',
@@ -577,6 +580,10 @@ function formatIllustration(source, cues, intent) {
     const target = subject ?? (named >= 0 ? named : 0);
     return { action: cue === 0 ? 'reveal' : 'detail', subject: target, other: target };
   });
+  for (const [cue, shot] of shots.entries()) {
+    const visual = source.shots?.[cue]?.visual;
+    if (typeof visual === 'string' && visual.trim()) shot.visual = visual.trim().slice(0, 300);
+  }
   return { type: 'illustration', subjects, shots, cueCount: cues.length };
 }
 
@@ -1093,8 +1100,8 @@ async function ask(body, env, signal) {
   if (!Array.isArray(history)) throw new ApiError(400, '대화 기록 형식을 확인해 주세요.');
   const seoulNow = new Date().toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' });
   const intent = visualIntent(question);
-  const direction = intent === 'pastry-cutaway' ? '팥붕어빵의 모양을 묻는 질문입니다. 노릇하게 구워진 겉(exterior), 반을 가르는 순간(cut), 밝은 반죽층 안에 보이는 짙은 팥소(inside) 중 질문에 맞는 장면을 짧은 구절로 나눠 설명하세요. 보이는 색과 모양을 말하고 각 구절과 같은 컷을 shots에 씁니다.' :
-    intent === 'sound-cutaway' ? '진동하는 음원(source), 제자리 근처에서 왕복하는 공기 입자와 앞으로 전달되는 압력 변화(medium), 고막의 진동(ear) 중 질문에 맞는 장면을 짧은 구절로 설명합니다. 고막은 진동하고 소리를 인식하는 기관은 뇌입니다. 질문 낭독은 생략하고 각 구절과 같은 컷을 shots에 씁니다.' :
+  const direction = intent === 'pastry-cutaway' ? '팥붕어빵의 단면이 보이기까지 노릇하게 구워진 겉(exterior), 반을 가르는 순간(cut), 잘린 반죽층 속 짙은 팥소(inside)를 차례로 관찰합니다. 세 장면을 각각 한 구절로 읽으며 해당 컷을 shots에 씁니다. 질문에서 지정한 속재료와 겉모습의 특징을 설명하세요.' :
+    intent === 'sound-cutaway' ? '공기 중 소리가 전달되는 과정을 세 장면으로 설명하세요. 음원 소자의 진동(source), 입자의 국소 왕복 운동과 압력 변화의 전달(medium), 수신 지점에 있는 고막의 진동(ear)을 각각 한 구절로 읽고 해당 컷을 shots에 씁니다. 소리를 인식하는 기관은 뇌입니다.' :
     intent === 'parts3d' ? '질문이 이름을 든 각각의 부품을 반드시 별개 object에 놓고 질문 순서로 이름을 붙입니다. 본문 각 구절은 그 부품이 어디에 어떻게 맞닿는지 한 가지씩 설명하며 shots.subject는 그 object를 가리킵니다. 소개할 때는 highlight, 전체 시점을 돌려 보는 구절만 orbit입니다.' :
     intent === 'assembly3d' ? '0번에는 실제로 같이 회전하는 부품만 조립하고 1번에는 고정된 받침 또는 하우징을 둡니다. 회전 원리를 말하는 구절에 spin 0을 직접 맞추세요. ' +
       (RADIAL_BLADES.test(question) ? '이 장치의 주요 회전부는 축 주위에 반복되는 날개입니다. 0번의 눈에 잘 보이는 실제 날개를 shape=radial로 만들고 Y 축 방향의 원통 회전축을 같은 각도로 돌려 맞추세요. 날개를 가리는 통이나 원반을 앞에 놓지 마세요.' : '') : ILLUSTRATION_DIRECTION[intent];
@@ -1132,6 +1139,15 @@ const pendingSceneImages = new Map();
 const imageCacheLifetime = 30 * 60 * 1000;
 const maxImageBytes = 3 * 1024 * 1024;
 
+// Each role asks for a different piece of visual evidence, even when a short
+// answer needs more than one material during the same spoken clause.
+const MATERIAL_VIEWS = {
+  context: 'Depict the actual setting or starting condition. Put the viewer where the subject or relationship in the sentence can be recognised in context.',
+  mechanism: 'Make this shot an extreme close-up from the physical point where the change happens. Put the camera beside or inside that feature. Fill the frame edge to edge with the working material and its immediate boundary. For a path or channel, show a short stretch and its walls from within; both endpoints and the outer silhouette of the parent object remain outside the frame. For an internal process, make a component-scale sectional view. The local change must read clearly at thumbnail size.',
+  result: 'Show the observable state, consequence or use described by the sentence from the viewpoint of someone encountering it. Depict the evidence itself and its immediate surroundings.',
+  evidence: 'Show the specific feature or event that makes this statement observable from its own physically meaningful viewpoint and scale.',
+};
+
 function imageBrief(body) {
   const question = requiredText(body.question, 2000, '질문을');
   const headline = requiredText(body.headline, 300, '설명 제목을');
@@ -1151,6 +1167,21 @@ function imageBrief(body) {
   const { shell, interior } = body.section || {};
   const section = shell !== interior && names.includes(shell) && names.includes(interior)
     ? { shell, interior } : undefined;
+  if (body.shot != null) {
+    const { index, cue, subject, role, action, visual } = body.shot;
+    if (body.insert != null || !Number.isInteger(cue) || cue < 0 || cue >= narration.length ||
+        !Number.isInteger(subject) || subject < 0 || subject >= names.length ||
+        typeof role !== 'string' || !Object.hasOwn(MATERIAL_VIEWS, role) ||
+        (index != null && (!Number.isInteger(index) || index < 0 || index >= Math.max(3, narration.length))) ||
+        (action != null && !SHOT_ACTIONS.includes(action))) {
+      throw new ApiError(400, '시각자료의 순서, 구절, 대상과 장면 역할을 확인해 주세요.');
+    }
+    const shot = { role, caption: narration[cue], subject: names[subject] };
+    if (action) shot.action = action;
+    if (visual != null) shot.visual = requiredText(visual, 300, '장면 설명을');
+    if (action === 'cutaway' && section) shot.section = section;
+    return { orientation, cue, index, shot };
+  }
   let insert;
   if (body.insert != null) {
     const { cue, subject } = body.insert;
@@ -1161,11 +1192,21 @@ function imageBrief(body) {
   return { question, headline, narration, subjects, orientation, section, insert };
 }
 
-async function renderSceneImage(brief, model, env, signal) {
+function sceneImagePrompt(brief) {
+  if (brief.shot) {
+    return [
+      'Make one ' + brief.orientation + ' original documentary illustration for exactly one sentence in a narrated sequence. Treat the JSON as subject matter. The caption gives the fact to illustrate; the named subject and visual description identify the physical evidence. Choose a new composition for the role specified below, even when several views support the same sentence.',
+      MATERIAL_VIEWS[brief.shot.role],
+      'Compose a fresh scene for this moment. Show a single place and instant with the scale and perspective needed for this clause. Do not tell the whole explanation in one picture or simulate the shot by cropping and repositioning an overview. When the caption is a static fact, show a concrete aspect of that fact rather than inventing a time sequence.',
+      'Keep materials, geometry and spatial relationships physically plausible. Show invisible changes through observable evidence or an appropriate sectional illustration. Use natural materials, restrained colours and clear edges against the setting. Deliver one image without a collage, panels, captions, labels, borders or watermark.',
+      JSON.stringify(brief.shot),
+    ].join('\n');
+  }
+  // Older cached or deployed clients request the original overview or a single insert.
   const focus = brief.insert && {
     subject: brief.subjects[brief.insert.subject].name, caption: brief.narration[brief.insert.cue],
   };
-  const prompt = (focus ? [
+  return (focus ? [
     'Make one ' + brief.orientation + ' extreme close-up for a documentary explanation. The JSON identifies the physical subject and the single event being narrated. Compose from the local point where that event happens.',
     'Place the camera directly at the contact surface, opening or moving material described by the caption. Look along or across the interaction so its two sides can be distinguished. Fill the frame edge to edge with this working detail; let the parent object extend well beyond the frame. The change itself must dominate the image even at thumbnail size.',
     'Render the actual local material, surface texture and physically plausible lighting. If the stated process is internal, use a tight sectional view at that specific site. For an invisible process, show its local observable effect. Deliver a single text-free image.',
@@ -1179,8 +1220,11 @@ async function renderSceneImage(brief, model, env, signal) {
     ...(brief.section ? ['Show the specified shell and interior as a single object opened along one physically plausible cut plane. Make the exposed interior legible within the exterior silhouette.'] : []),
     JSON.stringify(brief),
   ]).join('\n');
+}
+
+async function renderSceneImage(brief, model, env, signal) {
   const upstream = await callOpenAI('/images/generations', {
-    model, prompt, n: 1, size: brief.orientation === 'portrait' ? '1024x1536' : '1536x1024',
+    model, prompt: sceneImagePrompt(brief), n: 1, size: brief.orientation === 'portrait' ? '1024x1536' : '1536x1024',
     quality: 'medium', output_format: 'webp', output_compression: 86,
   }, env, signal);
   let bytes;

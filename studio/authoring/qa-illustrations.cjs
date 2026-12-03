@@ -195,6 +195,36 @@ async function checkIllustrationFrames(page, reduced) {
       check(a.some((x,i)=>Math.abs(x-quarter[i]) > 1) === !reduced, 'Unexpected pressure-wave motion');
       sample(sound, 2, .8);
       check(attr('[data-sound-view="ear"]', 'visibility') === 'visible' && host.querySelector('[data-diaphragm="ear"]'), 'Eardrum missing');
+      for (const [type, shot, attribute, count] of [
+        ['pastry-cutaway', 'exterior', 'data-pastry-material', 1],
+        ['pastry-cutaway', 'inside', 'data-pastry-material', 1],
+        ['pastry-cutaway', 'cut', 'data-pastry-material', 1],
+        ['sound-cutaway', 'medium', 'data-sound-material', 1],
+        ['sound-cutaway', 'source', 'data-sound-material', 2],
+      ]) {
+        const scene = { type, cueCount:count, shots:Array(count).fill(shot) };
+        const views = new Set();
+        for (const p of [.12,.53,.88]) {
+          stage.show(scene,p,p,Math.floor(p*count));
+          views.add(attr('[data-scene]', attribute));
+        }
+        check(views.size === 3, type+' repeated a material in a short '+shot+' explanation');
+      }
+      for (const [type, attribute, expected] of [
+        ['eclipse','data-eclipse-shot',['alignment','shadow','observation']],
+        ['balance','data-balance-shot',['scale','grams','kilogram']],
+      ]) {
+        const scene={type}, visible=[];
+        for (const p of (type==='eclipse'?[.09,.40,.78]:[.22,.61,.9])) {
+          stage.show(scene,p,p,Math.floor(p*2));
+          const layer=host.querySelector('[data-scene]');
+          const plates=[...layer.querySelectorAll(':scope > [data-plate]')].filter(el=>el.getAttribute('display')!=='none');
+          check(plates.length===1, type+' must cut between independent, full-stage materials');
+          visible.push(plates[0].dataset.plate);
+          check(layer.getAttribute(attribute)===expected[visible.length-1], 'Unexpected '+type+' material');
+        }
+        check(new Set(visible).size===3,type+' shifted a single view instead of presenting new evidence');
+      }
     } finally { stage.destroy(); host.remove(); }
   }, { examples, reduced });
 }

@@ -347,11 +347,8 @@ export function buildIllustration(root, scene, compact = false) {
       Object.assign(frame, framing(start, drawings, [...new Set([...visible, shot.subject, shot.other])], w, h, false));
     }
     const from = vertical ? frame : previousFrame || (close ? framing(start, drawings, [shot.subject], w, h, false) : frame);
-    let alternate;
-    if (shot.action === 'reveal') alternate = framing(poses, drawings, [shot.subject], w, h, true);
-    if (shot.action === 'detail' && visible.length) alternate = framing(poses, drawings, visible, w, h, false);
     previousFrame = frame;
-    return { start, shot, frame, from, alternate };
+    return { start, shot, frame, from };
   });
   for (let i = 1; i < cuts.length; i++) {
     if (!['rise','fall'].includes(cuts[i].shot.action) || ['rise','fall'].includes(cuts[i - 1].shot.action)) continue;
@@ -359,18 +356,16 @@ export function buildIllustration(root, scene, compact = false) {
   }
 
   let lastCue = -1;
-  return (progress, reduced = false, bodyCue, cutAt) => {
+  return (progress, reduced = false, bodyCue) => {
     const position = clamp(Number.isFinite(progress) ? progress : 0) * cueCount;
     const cue = Number.isInteger(bodyCue) && bodyCue >= 0 && bodyCue < cueCount ?
       bodyCue : Math.min(cueCount - 1, Math.floor(position));
-    const { start, shot, from, frame, nextFrame, alternate } = cuts[cue];
+    const { start, shot, from, frame, nextFrame } = cuts[cue];
     const t = reduced ? 1 : clamp(position - cue);
     const at = ease(t / .24);
     let zoom = lerp(from.zoom, frame.zoom, at);
     let cx = lerp(from.x, frame.x, at), cy = lerp(from.y, frame.y, at);
-    if (alternate && !nextFrame && !reduced && Number.isFinite(cutAt) && t >= cutAt) {
-      zoom = alternate.zoom; cx = alternate.x; cy = alternate.y;
-    } else if (nextFrame) {
+    if (nextFrame) {
       const widen = ease((t - .68) / .32);
       zoom = lerp(zoom, nextFrame.zoom, widen);
       cx = lerp(cx, nextFrame.x, widen); cy = lerp(cy, nextFrame.y, widen);

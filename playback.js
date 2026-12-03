@@ -430,7 +430,7 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
     return allowed;
   }
 
-  async function play({ cues, audioUrl, timings, duration, markerEnd, localJapaneseSpeech = false, cacheForReplay = false, muted = false, signal, notBefore = 0 }) {
+  async function play({ cues, audioUrl, timings, duration, markerEnd, localJapaneseSpeech = false, cacheForReplay = false, visualsReady, muted = false, signal, notBefore = 0 }) {
     stop();
     if (signal?.aborted) return;
     const turn = {
@@ -452,6 +452,8 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
         duration = undefined;
       }
       if (muted) {
+        await visualsReady;
+        if (active !== turn) return;
         const timedClips = audioUrl && cues.length > 1 && cues.slice(1).every(cue => Number.isFinite(cue.speechDuration));
         const timing = timedClips ? mutedTiming(cues) : mutedTiming(cues, timings, duration);
         turn.plan = recordedPlan(timing.starts, timing.duration, audioUrl && !timedClips ? markerEnd : null, turn.marker);
@@ -478,6 +480,8 @@ export function createPlayer({ onCue, onEnd, onBlocked, onError, onLevel }) {
         prepared = { context: ctx, cues, plan, dynamics: analyseSpeechPlan(plan) };
         if (cacheForReplay && signal) replayPlans.set(signal, prepared);
       }
+      await visualsReady;
+      if (active !== turn) return;
       turn.dynamics = prepared.dynamics;
       turn.plan = prepared.plan;
       await ready;
